@@ -71,7 +71,7 @@ const Defaults: Partial<Record<KEY, string>> = {
   LEVER_URL: "https://api.lever.co/v0/postings",
 
   // LLM
-  LLM_MODEL: "gpt-5-nano",
+  LLM_MODEL: "gpt-6-luna",
 
   // App Insights configs
   APPLICATIONINSIGHTS_CONNECTION_STRING: "InstrumentationKey=dummy_key",
