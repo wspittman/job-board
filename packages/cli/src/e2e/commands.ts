@@ -24,7 +24,7 @@ export const e2e: Command = {
 
 /**
  * Execute the named flow against the configured backend API.
- * @param name - Flow identifier to execute.
+ * @param name Flow identifier to execute.
  */
 async function runFlow(name: string): Promise<void> {
   const flow = flows[name];
@@ -46,7 +46,6 @@ async function runFlow(name: string): Promise<void> {
         expected: err.expected,
         actual: err.actual,
       });
-      return;
     }
     throw err;
   }
