@@ -10,6 +10,7 @@
     "cli": "node --env-file=.env src/index.ts"
   },
   "dependencies": {
+    "@azure/cosmos": "4.10.2",
     "dry-utils-async": "^0.3.2",
     "dry-utils-openai": "^0.4.2",
     "dry-utils-text": "^0.3.0",

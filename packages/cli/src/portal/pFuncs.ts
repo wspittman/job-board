@@ -7,7 +7,7 @@ import {
 } from "../../../backend/src/telemetry/telemetry.ts";
 import { JOB_EXPIRY_MS } from "../../../backend/src/utils/constants.ts";
 import { CommandError, type Bag } from "../types.ts";
-import type { ATS } from "./atsConsts.ts";
+import type { ATS } from "./pConsts.ts";
 import { logger } from "./pLogger.ts";
 import { llmActionTypes, type Context, type LLMAction } from "./pTypes.ts";
 

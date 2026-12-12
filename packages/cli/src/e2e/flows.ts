@@ -1,4 +1,4 @@
-import { atsTypes } from "../portal/atsConsts.ts";
+import { atsTypes } from "../portal/pConsts.ts";
 import {
   type Step,
   allAddAts,

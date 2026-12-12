@@ -1,6 +1,7 @@
 import process from "node:process";
 import { apiCommands } from "./api/commands.ts";
 import { atsCommands } from "./ats/commands.ts";
+import { dbCommands } from "./db/commands.ts";
 import { e2e } from "./e2e/commands.ts";
 import { evals } from "./eval/eval.ts";
 import { html } from "./html/html.ts";
@@ -67,6 +68,7 @@ const cmd: Command = {
   subCommands: {
     api: apiCommands,
     ats: atsCommands,
+    db: dbCommands,
     e2e,
     evals,
     html,

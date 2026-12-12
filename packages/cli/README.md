@@ -22,7 +22,7 @@ npm run cli -- <COMMAND> <ARGS>
 npm run cli -- help
 ```
 
-### `api` — Interact with the backend API
+### `api` - Interact with the backend API
 
 Each subcommand has a `Prod` variant (e.g. `addCompanyProd`) that targets the production API
 instead of the local server. Local subcommands require a running local backend. Prod subcommands
@@ -42,7 +42,7 @@ npm run cli -- api addCompany greenhouse my-company-slug
 npm run cli -- api syncCompanyJobsProd greenhouse my-company-slug
 ```
 
-### `ats` — Fetch data directly from an ATS
+### `ats` - Fetch data directly from an ATS
 
 Requests information from external ATS providers using the backend integration code directly
 (no running server needed). Fetched data is written to `logs/eval/in/` so it can serve as
@@ -62,7 +62,23 @@ npm run cli -- ats company greenhouse my-company-slug
 npm run cli -- ats exactJob lever my-company-slug abc-123
 ```
 
-### `e2e` — Run end-to-end tests
+### `db` - Clear or seed the local database
+
+Start the local Cosmos DB Emulator and export its certificate using the [emulator setup](../../README.md#local-cosmosdb-emulator). These commands read Cosmos settings from `packages/cli/.env` and use the emulator and certificate defaults when those settings are omitted.
+
+From Command Prompt at the repository root, stop any running backend before clearing the database. For a clean search fixture, run:
+
+```cmd
+npm run cli -- db clear
+npm run cli -- db seed search
+npm run start:backend
+```
+
+`db clear` deletes the emulator's `jobboard` database, including local development data. An already absent database counts as success. `db seed search` creates the database and containers if needed and upserts two fictional companies and three jobs. You can seed without clearing to keep unrelated records. The `search` dataset leaves metadata alone. Future datasets can supply explicit metadata documents.
+
+Use `npm run cli -- help` to see available datasets. You can run both DB commands without the backend. If you seed explicit metadata while the backend is running, restart it to reload its metadata cache. The backend starts on the usual port `3000`.
+
+### `e2e` - Run end-to-end tests
 
 Runs a predefined flow of API calls against the local backend and asserts expected responses.
 Requires a running local server and `E2E_COMPANIES` to be populated.
@@ -71,7 +87,7 @@ Requires a running local server and `E2E_COMPANIES` to be populated.
 npm run cli -- e2e <FLOW>
 ```
 
-### `evals` — Run LLM evaluations
+### `evals` - Run LLM evaluations
 
 Loads eval input scenarios from `logs/eval/in/`, invokes the configured LLM action, and writes
 outcomes and a summary report to `logs/eval/out/<LLM_ACTION>/<RUN_NAME>/`.
@@ -84,7 +100,7 @@ npm run cli -- evals <LLM_ACTION> [RUN_NAME]
 - `RUN_NAME` is optional; a timestamped name is generated when omitted. Use it to differentiate
   concurrent experiments.
 
-### `html` — Convert Markdown to HTML
+### `html` - Convert Markdown to HTML
 
 | Subcommand | Arguments | Description                                                                      |
 | ---------- | --------- | -------------------------------------------------------------------------------- |
@@ -96,7 +112,7 @@ npm run cli -- evals <LLM_ACTION> [RUN_NAME]
 npm run cli -- html file my-post
 ```
 
-### `playground` — Run clustering experiments
+### `playground` - Run clustering experiments
 
 Runs an embedding-based clustering experiment using data from `logs/playground/`. Useful for
 exploring grouping of job interest signals.

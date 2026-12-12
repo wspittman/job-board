@@ -7,6 +7,11 @@ import type {
   ExtractionRemoteEligibility,
   ExtractionSalaryRange,
 } from "../../../backend/src/models/extractionModels.ts";
+import type {
+  Company,
+  Job,
+  Metadata,
+} from "../../../backend/src/models/models.ts";
 import type { Context } from "../../../backend/src/types/types.ts";
 
 export type {
@@ -23,3 +28,9 @@ export type LLMAction = keyof typeof llm;
 export const llmActionTypes = Object.getOwnPropertyNames(
   Object.getPrototypeOf(llm),
 ).slice(1) as LLMAction[];
+
+export interface SeedData {
+  companies?: Company[];
+  jobs?: Job[];
+  metadata?: Metadata[];
+}

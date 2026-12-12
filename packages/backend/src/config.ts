@@ -1,5 +1,5 @@
 import type { ReasoningEffort } from "dry-utils-openai";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const reasoningEffortOptions: ReasoningEffort[] = [
   "none",
@@ -63,7 +63,9 @@ const Defaults: Partial<Record<KEY, string>> = {
   DATABASE_KEY:
     // Default key for local CosmosDB Emulator - not private
     "C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==",
-  DATABASE_LOCAL_CERT_PATH: path.resolve(process.cwd(), "cosmosdbcert.cer"),
+  DATABASE_LOCAL_CERT_PATH: fileURLToPath(
+    new URL("../cosmosdbcert.cer", import.meta.url),
+  ),
 
   // ATS
   ASHBY_URL: "https://api.ashbyhq.com/posting-api/job-board",

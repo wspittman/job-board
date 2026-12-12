@@ -1,4 +1,4 @@
-import { atsTypes, type ATS } from "./portal/atsConsts.ts";
+import { atsTypes, type ATS } from "./portal/pConsts.ts";
 
 interface Config {
   // API configs

@@ -5,9 +5,9 @@
     "noEmit": true,
 
     "outDir": "./dist",
-    // All source files under `packages/cli/src` and `packages/backend/src`
+    // Portal imports can resolve files in the sibling backend workspace.
     "rootDir": ".."
   },
-  "include": ["src/**/*", "../backend/src/", "test/**/*"],
+  "include": ["src/**/*", "test/**/*"],
   "exclude": ["dist", "node_modules"]
 }

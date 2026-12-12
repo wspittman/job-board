@@ -22,6 +22,10 @@ Artifacts are written under `packages/cli/logs/`:
 - `html/` - Markdown input and rendered HTML output
 - `playground/` - clustering experiment data
 
+## Portal
+
+Some CLI operations make direct use of code from the `backend` package. For ease of maintenance, all backend references must be made through a file in the `packages/cli/src/portal` folder.
+
 ## Notes
 
 - The `ats` command writes fetched data to `logs/eval/in/`, making it the entry point for building eval inputs.
