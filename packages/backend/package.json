@@ -18,7 +18,7 @@
     "dry-utils-openai": "^0.4.2",
     "dry-utils-text": "^0.3.0",
     "express": "^5.1.0",
-    "helmet": "^8.0.0",
+    "helmet": "^9.0.0",
     "tslog": "^5.4.0"
   },
   "devDependencies": {

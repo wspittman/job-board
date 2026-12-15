@@ -16,7 +16,7 @@
     "@tanstack/query-core": "^5.90.2",
     "compression": "^1.8.1",
     "express": "^5.1.0",
-    "helmet": "^8.0.0",
+    "helmet": "^9.0.0",
     "http-proxy-middleware": "^4.0.0",
     "modern-normalize": "^3.0.1"
   },
