@@ -12,6 +12,7 @@
     "format": "npm run format --workspaces -- --log-level silent",
     "test": "npm run test --workspaces --if-present",
     "pre-checkin": "node scripts/checklist.mjs",
+    "verify:emulator": "node --env-file=packages/backend/.env scripts/verify-emulator.mjs",
     "pre-deploy": "node scripts/checklist.mjs -- full",
     "start:backend": "npm run dev --workspace=backend",
     "start:frontend": "npm run dev --workspace=frontend",

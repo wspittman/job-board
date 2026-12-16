@@ -28,12 +28,23 @@ Common Tech Stack: TypeScript, Node, Eslint, Prettier
 Run from the repository root:
 
 - `npm run pre-checkin`: Run lint, format, and tests.
+- `npm run verify:emulator`: Run live local search and smoke checks against the host Cosmos DB Emulator.
 - `npm run test --workspace=<workspace>`: Run tests for a specific workspace. Great for change validation prior running a full pre-checkin.
 - `npm run start:backend`: Start the API.
 - `npm run start:frontend`: Start the frontend.
 - `npm run cli -- help`: Learn about the available CLI commands.
 
 Do NOT run `node --test` directly and your harness will likely require human intervention.
+
+### Emulator verification
+
+Keep editing, unit tests, type checks and pre-checkin in the sandbox. For live checks, run `npm run verify:emulator` from the repository root outside the sandbox. If approval is needed, request the reusable prefix `["npm", "run", "verify:emulator"]`. Run it as a standalone command so the approval can be reused.
+
+Assume the emulator is already running on the host. Leave it running. The verifier uses `packages/backend/.env` and the local certificate for both the CLI and a temporary backend on a free port. It requires dev mode, a loopback HTTPS database endpoint and no database mocks. It stops its own backend on completion or failure. No separate backend launch or connectivity probe is needed.
+
+The verifier seeds `search`, runs `searchAndApply` and runs `smokeLocal` twice. It changes `seed-northstar` between smoke runs and checks that the second run restores it and preserves an unrelated temporary company. Cleanup restores the fixture and removes the temporary company. The search fixtures remain for inspection. Avoid concurrent runs against the same emulator.
+
+Report failures separately from pre-checkin. Until milestone 1B adds automatic seeding, expect the restoration assertion to fail even when both smoke runs pass.
 
 ## Skills
 
