@@ -61,7 +61,7 @@ async function runStep(
   const { method, path, ...opts } = req;
   logger.info(`[${n}/${total}] ${method} ${path}: ${name}`);
 
-  const { status, value } = await apiCall(method, path, {
+  const { status, value, stopRedirectUrl } = await apiCall(method, path, {
     ...opts,
     env: "local",
     throwOnError: false,
@@ -70,7 +70,10 @@ async function runStep(
   logger.info(`[${status}]`, value);
 
   assert.equal(status, res.status, `FAIL: Step ${n} Wrong Status`);
-  if (res.value != undefined) {
+  if (res.project) {
+    const actual = res.project(value, stopRedirectUrl);
+    assert.deepEqual(actual, res.value, `FAIL: Step ${n} Wrong Response`);
+  } else if (res.value != undefined) {
     assert.partialDeepStrictEqual(
       value,
       res.value,

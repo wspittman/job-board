@@ -19,6 +19,7 @@ interface ReqOpts {
   asAdmin?: boolean;
   query?: Record<string, string>;
   body?: unknown;
+  stopRedirect?: boolean;
 }
 
 interface Req extends ReqOpts {
@@ -47,6 +48,8 @@ req.del = (path: string, opts: ReqOpts = {}): Req =>
 // #region Response
 
 interface Res {
+  /** Compare the projected response exactly instead of partially matching the body. */
+  project?: (value: unknown, url?: string) => unknown;
   status: number;
   value?: unknown;
 }

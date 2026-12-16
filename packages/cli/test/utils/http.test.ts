@@ -7,6 +7,21 @@ import { afterReset, mockFetch } from "../setup.ts";
 after(afterReset);
 
 suite("http apiCall", () => {
+  test("manual redirect returns the destination without following it", async () => {
+    const location = "https://example.com/jobs/data-engineer";
+    const fetchMock = mockFetch(async () => Response.redirect(location, 302));
+    const result = await apiCall("GET", "job/apply", {
+      stopRedirect: true,
+      throwOnError: false,
+    });
+    assert.equal(fetchMock.calls[0]?.arguments[1]?.redirect, "manual");
+    assert.deepEqual(result, {
+      status: 302,
+      value: "",
+      stopRedirectUrl: location,
+    });
+  });
+
   test("builds request with query params, admin auth, and JSON body", async () => {
     const fetchMock = mockFetch(async () => {
       return new Response(JSON.stringify({ ok: true }), {

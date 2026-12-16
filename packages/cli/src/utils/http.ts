@@ -8,11 +8,13 @@ interface Options {
   asAdmin?: boolean;
   env?: ENV;
   throwOnError?: boolean;
+  stopRedirect?: boolean;
 }
 
 interface Result {
   status: number;
   value: unknown;
+  stopRedirectUrl?: string;
 }
 
 /**
@@ -42,6 +44,7 @@ export async function apiCall(
   logger.debug(`API Options`, options);
 
   const response = await fetch(endpoint, {
+    redirect: options.stopRedirect ? "manual" : undefined,
     method,
     headers: {
       ...(asAdmin ? { Authorization: `Bearer ${token}` } : {}),
@@ -59,7 +62,13 @@ export async function apiCall(
     );
   }
 
-  return { value, status: response.status };
+  return {
+    value,
+    status: response.status,
+    ...(options.stopRedirect && {
+      stopRedirectUrl: response.headers.get("location") || undefined,
+    }),
+  };
 }
 
 async function parseResponse(response: Response): Promise<unknown> {

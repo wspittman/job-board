@@ -81,11 +81,22 @@ Use `npm run cli -- help` to see available datasets. You can run both DB command
 ### `e2e` - Run end-to-end tests
 
 Runs a predefined flow of API calls against the local backend and asserts expected responses.
-Requires a running local server and `E2E_COMPANIES` to be populated.
+Configure `E2E_COMPANIES` for flows that use live ATS companies.
 
 ```bash
 npm run cli -- e2e <FLOW>
 ```
+
+- `smokeLocal` runs `pings`, `validations` and `searchAndApply` without prompts or calls to external ATS or LLM services. The validation checks require a matching backend admin token.
+- `searchAndApply` checks search results, remote filtering, the application redirect and a missing job. It uses public GET requests and stops at the redirect. Neither local flow requires `E2E_COMPANIES`.
+- `smokeExternal` runs `unknowns`, `companies` and `jobs`. It deletes and re-adds configured companies, triggers live refreshes and pauses for verification. Configure `E2E_COMPANIES` before running it.
+- `manual` runs separately from both smoke flows.
+
+Start the local Cosmos DB Emulator and point both the CLI and backend at the same emulator. Run these commands from the repository root.
+
+1. Run `npm run cli -- db seed search`. This upserts the fixtures, so you can skip `db clear`.
+2. In a separate terminal, run `npm run start:backend` and wait for the server to start.
+3. Run `npm run cli -- e2e smokeLocal` or just `npm run cli -- e2e searchAndApply`. You can repeat either command against the same data.
 
 ### `evals` - Run LLM evaluations
 
