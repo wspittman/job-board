@@ -1,19 +1,36 @@
 import { datasets } from "../db/datasets.ts";
 import { atsTypes } from "../portal/pConsts.ts";
-import { type Step, ats, formStep, req, res } from "./step.ts";
+import type { FlowDefinition, Step } from "./e2eTypes.ts";
+import { ats, formStep, req, res } from "./step.ts";
 
 const unknown = "unknown_id";
 const UNDEFINED_ID =
   "id field is invalid: Invalid input: expected string, received undefined";
 
 const harbor = { companyId: "seed-harbor" };
-const searchJobs = datasets.get("search")?.(Date.now()).jobs ?? [];
+
+const generateSearch = datasets.get("search");
+if (!generateSearch) {
+  throw new Error('Cannot resolve dataset "search".');
+}
+
+/** Shared by the static search expectations and the database seed. */
+const searchData = generateSearch(Date.now());
+const seed = { name: "search", data: searchData };
+const { companies, jobs: searchJobs } = searchData;
+if (
+  !searchJobs ||
+  !companies?.some((company) => company.id === harbor.companyId)
+) {
+  throw new Error("Missing seed-harbor company or jobs in the search dataset.");
+}
 const harborJobs = searchJobs
   .filter((job) => job.companyId === harbor.companyId)
   .sort((a, b) => b.postTS - a.postTS);
 const remoteJob = harborJobs.find((job) => job.presence === "remote");
-if (!remoteJob)
+if (!remoteJob) {
   throw new Error("The search dataset needs a remote Harbor Works job.");
+}
 const applyQuery = { id: remoteJob.id, ...harbor };
 const destination = new URL(remoteJob.applyUrl);
 
@@ -28,30 +45,35 @@ function expectedJob({
 
 /** Preserve result count and order while ignoring metadata and seed timestamps. */
 function searchResults(expected: object[], includeLink = false) {
-  return {
-    ...res.ok(expected),
-    project(value: unknown) {
-      if (!Array.isArray(value)) return value;
-      return value.map((job: unknown) => {
-        if (!job || typeof job !== "object") return job;
-        const { id, companyId, title, isRemote, applyUrl } = job as Record<
-          string,
-          unknown
-        >;
-        return {
-          id,
-          companyId,
-          title,
-          isRemote,
-          ...(includeLink && { applyUrl }),
-        };
-      });
-    },
-  };
+  return res.projected(200, expected, (value) => {
+    if (!Array.isArray(value)) {
+      return value;
+    }
+    return value.map((job: unknown) => {
+      if (!job || typeof job !== "object") {
+        return job;
+      }
+      const { id, companyId, title, isRemote, applyUrl } = job as Record<
+        string,
+        unknown
+      >;
+      return {
+        id,
+        companyId,
+        title,
+        isRemote,
+        ...(includeLink && { applyUrl }),
+      };
+    });
+  });
 }
 
 const searchAndApply: Step[] = [
-  formStep("Server responds", req.get(""), res.ok({ status: "success" })),
+  formStep(
+    "Server responds",
+    req.get(""),
+    res.partial(200, { status: "success" }),
+  ),
   formStep("Search without criteria", req.get("jobs"), searchResults([])),
   formStep(
     "Search Harbor Works",
@@ -74,15 +96,18 @@ const searchAndApply: Step[] = [
   formStep(
     "Apply to the matching job",
     req.get("job/apply", { query: applyQuery, stopRedirect: true }),
-    {
-      ...res(302, {
+    res.projected(
+      302,
+      {
         origin: destination.origin,
         pathname: destination.pathname,
         source: "betterjobboard.net",
         medium: "apply",
-      }),
-      project(_, location) {
-        if (!location || !URL.canParse(location)) return location;
+      },
+      (_, location) => {
+        if (!location || !URL.canParse(location)) {
+          return location;
+        }
         const { origin, pathname, searchParams } = new URL(location);
         return {
           origin,
@@ -91,7 +116,7 @@ const searchAndApply: Step[] = [
           medium: searchParams.get("utm_medium"),
         };
       },
-    },
+    ),
   ),
   formStep(
     "Apply to a missing job",
@@ -104,10 +129,10 @@ const searchAndApply: Step[] = [
 ];
 
 const pings: Step[] = [
-  formStep("Ping", req.get(""), res.ok({ status: "success" })),
-  formStep("404", req.get("unknown"), res(404, "Not Found")),
-  formStep("Empty query", req.get("jobs"), res.ok([])),
-  formStep("Metadata", req.get("metadata"), res.ok({})),
+  formStep("Ping", req.get(""), res.partial(200, { status: "success" })),
+  formStep("404", req.get("unknown"), res.exact(404, "Not Found")),
+  formStep("Empty query", req.get("jobs"), res.exact(200, [])),
+  formStep("Metadata", req.get("metadata"), res.partial(200, {})),
   formStep("Beacon", req.post("beacon"), res(204)),
 ];
 
@@ -203,6 +228,6 @@ export const flowsLocal = {
   companyErrors,
   jobErrors,
   validations,
-  searchAndApply,
-  smokeLocal: [...pings, ...validations, ...searchAndApply],
-};
+  searchAndApply: { steps: searchAndApply, seed },
+  smokeLocal: { steps: [...pings, ...validations, ...searchAndApply], seed },
+} satisfies Record<string, FlowDefinition>;

@@ -1,43 +1,60 @@
 import assert from "node:assert/strict";
+import { config } from "../config.ts";
+import { seedDatabase } from "../portal/pDatabase.ts";
 import { logger } from "../portal/pLogger.ts";
 import { CommandError, type Command } from "../types.ts";
 import { apiCall } from "../utils/http.ts";
+import type { Flow, Step } from "./e2eTypes.ts";
 import { flows } from "./flows.ts";
-import type { Step } from "./step.ts";
 
-const FLOW_NAMES = Object.keys(flows);
+const REQUEST_TIMEOUT_MS = 15_000;
 
 export const e2e: Command = {
   args: "<FLOW>",
   usage: [
     "Run the e2e tests against a running local server",
-    `FLOW: ${FLOW_NAMES.join("|")}`,
+    `FLOW: ${Object.keys(flows).join("|")}`,
   ],
-  run: async ([flow]: string[]): Promise<void> => {
-    if (!flow || !FLOW_NAMES.includes(flow)) {
+  run: async ([name]: string[]): Promise<void> => {
+    const definition = name && flows[name];
+    if (!definition) {
       throw new CommandError("Invalid argument: FLOW");
     }
 
-    await runFlow(flow);
+    const flow: Flow = Array.isArray(definition)
+      ? { steps: definition }
+      : definition;
+    for (const ats of flow.requiredCompanies ?? []) {
+      if (!config.E2E_COMPANIES[ats]?.length) {
+        throw new CommandError(
+          `E2E_COMPANIES needs IDs for ${ats}. Example: ashby:a|greenhouse:g|lever:l`,
+        );
+      }
+    }
+    await runFlow(name, flow);
   },
 };
 
 /**
  * Execute the named flow against the configured backend API.
- * @param name Flow identifier to execute.
  */
-async function runFlow(name: string): Promise<void> {
-  const flow = flows[name];
-
-  if (!flow) {
-    throw new Error(`Unknown flow "${name}".`);
+async function runFlow(name: string, { steps, seed }: Flow): Promise<void> {
+  if (seed) {
+    try {
+      await seedDatabase(seed.data);
+    } catch (cause) {
+      throw new Error(
+        `Failed to seed dataset "${seed.name}": ${cause instanceof Error ? cause.message : String(cause)}`,
+        { cause },
+      );
+    }
   }
 
   logger.info(`Running flow "${name}"`);
 
   try {
-    for (let i = 0; i < flow.length; i++) {
-      await runStep(i + 1, flow.length, flow[i]!);
+    for (let i = 0; i < steps.length; i++) {
+      await runStep(name, i + 1, steps.length, steps[i]!);
     }
   } catch (err) {
     if (err instanceof assert.AssertionError) {
@@ -54,6 +71,7 @@ async function runFlow(name: string): Promise<void> {
 }
 
 async function runStep(
+  flow: string,
   n: number,
   total: number,
   { name, req, res, confirm }: Step,
@@ -61,24 +79,49 @@ async function runStep(
   const { method, path, ...opts } = req;
   logger.info(`[${n}/${total}] ${method} ${path}: ${name}`);
 
-  const { status, value, stopRedirectUrl } = await apiCall(method, path, {
-    ...opts,
-    env: "local",
-    throwOnError: false,
-  });
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const context = `${flow} ${method} ${path || "/"} (${name})`;
+  let response;
+  try {
+    response = await apiCall(method, path, {
+      ...opts,
+      signal,
+      env: "local",
+      stopRedirect: true,
+      throwOnError: false,
+    });
+  } catch (cause) {
+    const reason = signal.aborted
+      ? `Request timed out after ${REQUEST_TIMEOUT_MS} ms`
+      : "Request failed";
+    throw new Error(`FAIL: Step ${n} ${reason} in ${context}`, { cause });
+  }
 
+  const { status, value, stopRedirectUrl } = response;
   logger.info(`[${status}]`, value);
 
-  assert.equal(status, res.status, `FAIL: Step ${n} Wrong Status`);
-  if (res.project) {
-    const actual = res.project(value, stopRedirectUrl);
-    assert.deepEqual(actual, res.value, `FAIL: Step ${n} Wrong Response`);
-  } else if (res.value != undefined) {
-    assert.partialDeepStrictEqual(
-      value,
-      res.value,
-      `FAIL: Step ${n} Wrong Body`,
-    );
+  try {
+    assert.equal(status, res.status);
+    switch (res.mode) {
+      case "status":
+        break;
+      case "partial":
+        assert.partialDeepStrictEqual(value, res.value);
+        break;
+      case "exact":
+        assert.deepEqual(value, res.value);
+        break;
+      case "projected":
+        assert.deepEqual(res.project(value, stopRedirectUrl), res.value);
+        break;
+    }
+  } catch (error) {
+    if (error instanceof assert.AssertionError) {
+      const reason = status !== res.status ? "Wrong Status" : "Wrong Response";
+      const company = opts.query?.["companyId"];
+      error.message = `FAIL: Step ${n} ${reason} in ${context}${company ? " for " + company : ""}\n${error.message}`;
+    }
+    throw error;
   }
 
   if (confirm) {

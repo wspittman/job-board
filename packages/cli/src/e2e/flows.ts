@@ -1,6 +1,8 @@
+import type { FlowDefinition, Step } from "./e2eTypes.ts";
 import { flowsExternal } from "./flowsExternal.ts";
 import { flowsLocal } from "./flowsLocal.ts";
-import { type Step, formStep, req, res } from "./step.ts";
+import { formStep, req, res } from "./step.ts";
+
 const manualAts = "ashby";
 const manualCompanyId = "asdf";
 const manual: Step[] = [
@@ -45,7 +47,7 @@ TBD: reading metadata specifically to diffing expected changes?
 */
 
 /** Named flows available to the e2e command. */
-export const flows: Record<string, Step[]> = {
+export const flows: Record<string, FlowDefinition> = {
   ...flowsLocal,
   ...flowsExternal,
   manual,

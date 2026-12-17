@@ -1,31 +1,17 @@
 import { config } from "../config.ts";
 import { atsTypes, type ATS } from "../portal/pConsts.ts";
 import type { HttpMethod } from "../types.ts";
+import type { Project, Req, ReqOpts, Res, Step } from "./e2eTypes.ts";
 
 const { E2E_COMPANIES } = config;
-const configErrMsg = (ats: ATS) =>
-  `Config E2E_COMPANIES: no IDs found for ATS "${ats}"`;
-const getIds = (ats: ATS): string[] =>
-  E2E_COMPANIES[ats] ?? [configErrMsg(ats)];
-const firstId = (ats: ATS): string => getIds(ats)[0] ?? configErrMsg(ats);
+const getIds = (ats: ATS) => E2E_COMPANIES[ats] ?? [];
+const firstId = (ats: ATS) => getIds(ats)[0];
 
 export const ats = "greenhouse" as const;
 export const companyIds = getIds(ats);
 export const companyId = firstId(ats);
 
 // #region Request
-
-interface ReqOpts {
-  asAdmin?: boolean;
-  query?: Record<string, string>;
-  body?: unknown;
-  stopRedirect?: boolean;
-}
-
-interface Req extends ReqOpts {
-  method: HttpMethod;
-  path: string;
-}
 
 export const req = (
   method: HttpMethod,
@@ -47,36 +33,35 @@ req.del = (path: string, opts: ReqOpts = {}): Req =>
 
 // #region Response
 
-interface Res {
-  /** Compare the projected response exactly instead of partially matching the body. */
-  project?: (value: unknown, url?: string) => unknown;
-  status: number;
-  value?: unknown;
-}
-
-export const res = (status: number, value?: unknown): Res => ({
+/** Check only the response status. */
+export const res = (status: number): Res => ({ status, mode: "status" });
+res.ok = (): Res => res(200);
+/** Allow additional fields in the response body. */
+res.partial = (status: number, value: object): Res => ({
   status,
+  mode: "partial",
   value,
 });
-res.ok = (value?: unknown): Res => res(200, value);
+/** Compare the complete body, including explicit JSON null. */
+res.exact = (status: number, value: unknown): Res => ({
+  status,
+  mode: "exact",
+  value,
+});
+/** Compare the projected body or redirect destination exactly. */
+res.projected = (status: number, value: unknown, project: Project): Res => ({
+  status,
+  mode: "projected",
+  value,
+  project,
+});
 res.err = (message: string, status = 400): Res =>
-  res(status, { status: "error", statusCode: status, message });
-res.accepted = res(202, "Accepted");
+  res.partial(status, { status: "error", statusCode: status, message });
+res.accepted = res.exact(202, "Accepted");
 
 // #endregion
 
 // #region Step
-
-/**
- * Defines a single step in an end-to-end flow.
- */
-export interface Step {
-  name: string;
-  req: Req;
-  res: Res;
-  // Display this message and wait on user input before proceeding
-  confirm?: string;
-}
 
 export const formStep = (
   name: string,

@@ -98,15 +98,20 @@ suite("e2e step", () => {
     );
   });
 
-  test("res: builds response with status and optional value", () => {
-    assert.deepEqual(res(200), { status: 200, value: undefined });
-    assert.deepEqual(res(201, "created"), { status: 201, value: "created" });
+  test("res: status only and exact text", () => {
+    assert.deepEqual(res(200), { status: 200, mode: "status" });
+    assert.deepEqual(res.exact(201, "created"), {
+      status: 201,
+      mode: "exact",
+      value: "created",
+    });
   });
 
-  test("res.ok: returns 200 with optional value", () => {
-    assert.deepEqual(res.ok(), { status: 200, value: undefined });
-    assert.deepEqual(res.ok({ count: 3 }), {
+  test("res.ok and partial success responses", () => {
+    assert.deepEqual(res.ok(), { status: 200, mode: "status" });
+    assert.deepEqual(res.partial(200, { count: 3 }), {
       status: 200,
+      mode: "partial",
       value: { count: 3 },
     });
   });
@@ -114,24 +119,30 @@ suite("e2e step", () => {
   test("res.err: defaults to 400 and builds error payload", () => {
     assert.deepEqual(res.err("Bad request"), {
       status: 400,
+      mode: "partial",
       value: { status: "error", statusCode: 400, message: "Bad request" },
     });
 
     assert.deepEqual(res.err("Not Found", 404), {
       status: 404,
+      mode: "partial",
       value: { status: "error", statusCode: 404, message: "Not Found" },
     });
   });
 
   test("res.accepted: is a 202 Accepted response", () => {
-    assert.deepEqual(res.accepted, { status: 202, value: "Accepted" });
+    assert.deepEqual(res.accepted, {
+      status: 202,
+      mode: "exact",
+      value: "Accepted",
+    });
   });
 
   test("formStep: builds a step with name, req, res, and optional confirm", () => {
     assert.deepEqual(formStep("list jobs", req.get("jobs"), res.ok()), {
       name: "list jobs",
       req: { method: "GET", path: "jobs", asAdmin: false },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: undefined,
     });
 
@@ -140,7 +151,7 @@ suite("e2e step", () => {
       {
         name: "sync jobs",
         req: { method: "POST", path: "jobs/sync", asAdmin: true },
-        res: { status: 202, value: "Accepted" },
+        res: { status: 202, mode: "exact", value: "Accepted" },
         confirm: "Verify sync",
       },
     );
@@ -163,7 +174,7 @@ suite("e2e step", () => {
         asAdmin: false,
         body: { ats: "ashby", id: "ash-1" },
       },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: undefined,
     });
 
@@ -175,7 +186,7 @@ suite("e2e step", () => {
         asAdmin: false,
         body: { ats: "greenhouse", id: "gh-1" },
       },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: undefined,
     });
 
@@ -187,7 +198,7 @@ suite("e2e step", () => {
         asAdmin: false,
         body: { ats: "lever", id: "lv-1" },
       },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: undefined,
     });
   });
@@ -203,7 +214,7 @@ suite("e2e step", () => {
         asAdmin: true,
         body: { ats: "ashby", ids: ["ash-1"] },
       },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: "Verify ashby companies added",
     });
 
@@ -215,7 +226,7 @@ suite("e2e step", () => {
         asAdmin: true,
         body: { ats: "greenhouse", ids: ["gh-1", "gh-2"] },
       },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: "Verify greenhouse companies added",
     });
 
@@ -227,7 +238,7 @@ suite("e2e step", () => {
         asAdmin: true,
         body: { ats: "lever", ids: ["lv-1"] },
       },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: "Verify lever companies added",
     });
   });
@@ -244,7 +255,7 @@ suite("e2e step", () => {
         asAdmin: true,
         body: { ats: "ashby", id: "ash-1" },
       },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: undefined,
     });
 
@@ -256,7 +267,7 @@ suite("e2e step", () => {
         asAdmin: true,
         body: { ats: "greenhouse", id: "gh-1" },
       },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: undefined,
     });
 
@@ -268,7 +279,7 @@ suite("e2e step", () => {
         asAdmin: true,
         body: { ats: "greenhouse", id: "gh-2" },
       },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: undefined,
     });
   });
@@ -283,7 +294,7 @@ suite("e2e step", () => {
         asAdmin: true,
         body: { ats: "lever", id: "lv-1" },
       },
-      res: { status: 200, value: undefined },
+      res: { status: 200, mode: "status" },
       confirm: "Verify companies deleted",
     });
   });

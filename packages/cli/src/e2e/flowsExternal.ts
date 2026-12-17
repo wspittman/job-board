@@ -1,5 +1,6 @@
+import { atsTypes } from "../portal/pConsts.ts";
+import type { FlowDefinition, Step } from "./e2eTypes.ts";
 import {
-  type Step,
   allAddAts,
   allDelAts,
   ats,
@@ -115,8 +116,11 @@ const jobs: Step[] = [
 
 /** Flows that can trigger live ATS or LLM requests. */
 export const flowsExternal = {
-  unknowns,
-  companies,
-  jobs,
-  smokeExternal: [...unknowns, ...companies, ...jobs],
-};
+  unknowns: { steps: unknowns, requiredCompanies: [ats] },
+  companies: { steps: companies, requiredCompanies: atsTypes },
+  jobs: { steps: jobs, requiredCompanies: [ats] },
+  smokeExternal: {
+    steps: [...unknowns, ...companies, ...jobs],
+    requiredCompanies: atsTypes,
+  },
+} satisfies Record<string, FlowDefinition>;

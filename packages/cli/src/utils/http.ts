@@ -3,6 +3,7 @@ import { logger } from "../portal/pLogger.ts";
 import type { ENV, HttpMethod } from "../types.ts";
 
 interface Options {
+  signal?: AbortSignal;
   query?: Record<string, string>;
   body?: unknown;
   asAdmin?: boolean;
@@ -44,6 +45,7 @@ export async function apiCall(
   logger.debug(`API Options`, options);
 
   const response = await fetch(endpoint, {
+    signal: options.signal,
     redirect: options.stopRedirect ? "manual" : undefined,
     method,
     headers: {
@@ -75,7 +77,7 @@ async function parseResponse(response: Response): Promise<unknown> {
   const responseText = await response.text();
   const contentType = response.headers.get("content-type") ?? "";
   const value = contentType.includes("application/json")
-    ? (safeJsonParse(responseText) ?? responseText)
+    ? safeJsonParse(responseText)
     : responseText;
 
   return value;
@@ -92,6 +94,6 @@ function safeJsonParse(value: string): unknown {
   try {
     return JSON.parse(value);
   } catch {
-    return undefined;
+    return value;
   }
 }
