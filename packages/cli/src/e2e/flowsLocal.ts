@@ -1,148 +1,123 @@
-import { datasets } from "../db/datasets.ts";
 import { atsTypes } from "../portal/pConsts.ts";
 import type { FlowDefinition, Step } from "./e2eTypes.ts";
+import {
+  harborCompanyId,
+  searchAndApply,
+  searchJobs,
+} from "./searchAndApply.ts";
 import { ats, formStep, req, res } from "./step.ts";
+import { ignoreJob } from "./ignoreJob.ts";
+import { emptyMetadata, populatedMetadata } from "./metadata.ts";
+import { removeCompany } from "./removeCompany.ts";
+import { syncCompanyJobs } from "./syncCompanyJobs.ts";
 
 const unknown = "unknown_id";
 const UNDEFINED_ID =
   "id field is invalid: Invalid input: expected string, received undefined";
 
-const harbor = { companyId: "seed-harbor" };
-
-const generateSearch = datasets.get("search");
-if (!generateSearch) {
-  throw new Error('Cannot resolve dataset "search".');
+function count(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** Shared by the static search expectations and the database seed. */
-const searchData = generateSearch(Date.now());
-const seed = { name: "search", data: searchData };
-const { companies, jobs: searchJobs } = searchData;
-if (
-  !searchJobs ||
-  !companies?.some((company) => company.id === harbor.companyId)
-) {
-  throw new Error("Missing seed-harbor company or jobs in the search dataset.");
-}
-const harborJobs = searchJobs
-  .filter((job) => job.companyId === harbor.companyId)
-  .sort((a, b) => b.postTS - a.postTS);
-const remoteJob = harborJobs.find((job) => job.presence === "remote");
-if (!remoteJob) {
-  throw new Error("The search dataset needs a remote Harbor Works job.");
-}
-const applyQuery = { id: remoteJob.id, ...harbor };
-const destination = new URL(remoteJob.applyUrl);
-
-function expectedJob({
-  id,
-  companyId,
-  title,
-  presence,
-}: (typeof harborJobs)[number]) {
-  return { id, companyId, title, isRemote: presence === "remote" };
+function counts(value: unknown) {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.values(value).every(count)
+  );
 }
 
-/** Preserve result count and order while ignoring metadata and seed timestamps. */
-function searchResults(expected: object[], includeLink = false) {
-  return res.projected(200, expected, (value) => {
-    if (!Array.isArray(value)) {
-      return value;
-    }
-    return value.map((job: unknown) => {
-      if (!job || typeof job !== "object") {
-        return job;
-      }
-      const { id, companyId, title, isRemote, applyUrl } = job as Record<
-        string,
-        unknown
-      >;
-      return {
-        id,
-        companyId,
-        title,
-        isRemote,
-        ...(includeLink && { applyUrl }),
-      };
-    });
-  });
+/** Preserve the offending response in diagnostics when a metadata field is malformed. */
+function metadataShape(value: unknown) {
+  if (!value || typeof value !== "object") return { invalid: value };
+  const {
+    companyNames,
+    companyCount,
+    jobCount,
+    recentJobCount,
+    timestamp,
+    presenceCounts,
+    jobFamilyCounts,
+  } = value as Record<string, unknown>;
+  if (
+    Array.isArray(companyNames) &&
+    companyNames.every(
+      (pair) =>
+        Array.isArray(pair) &&
+        pair.length === 2 &&
+        pair.every((part) => typeof part === "string"),
+    ) &&
+    [companyCount, jobCount, recentJobCount, timestamp].every(count) &&
+    counts(presenceCounts) &&
+    counts(jobFamilyCounts)
+  ) {
+    return true;
+  }
+  return value;
 }
-
-const searchAndApply: Step[] = [
-  formStep(
-    "Server responds",
-    req.get(""),
-    res.partial(200, { status: "success" }),
-  ),
-  formStep("Search without criteria", req.get("jobs"), searchResults([])),
-  formStep(
-    "Search Harbor Works",
-    req.get("jobs", { query: harbor }),
-    searchResults(harborJobs.map(expectedJob)),
-  ),
-  formStep(
-    "Narrow search to remote jobs",
-    req.get("jobs", { query: { ...harbor, isRemote: "true" } }),
-    searchResults(
-      [
-        {
-          ...expectedJob(remoteJob),
-          applyUrl: `/job/apply?${new URLSearchParams(applyQuery)}`,
-        },
-      ],
-      true,
-    ),
-  ),
-  formStep(
-    "Apply to the matching job",
-    req.get("job/apply", { query: applyQuery, stopRedirect: true }),
-    res.projected(
-      302,
-      {
-        origin: destination.origin,
-        pathname: destination.pathname,
-        source: "betterjobboard.net",
-        medium: "apply",
-      },
-      (_, location) => {
-        if (!location || !URL.canParse(location)) {
-          return location;
-        }
-        const { origin, pathname, searchParams } = new URL(location);
-        return {
-          origin,
-          pathname,
-          source: searchParams.get("utm_source"),
-          medium: searchParams.get("utm_medium"),
-        };
-      },
-    ),
-  ),
-  formStep(
-    "Apply to a missing job",
-    req.get("job/apply", {
-      query: { id: "seed-smoke-missing-job", ...harbor },
-      stopRedirect: true,
-    }),
-    res.err("Job not found", 404),
-  ),
-];
 
 const pings: Step[] = [
   formStep("Ping", req.get(""), res.partial(200, { status: "success" })),
   formStep("404", req.get("unknown"), res.exact(404, "Not Found")),
   formStep("Empty query", req.get("jobs"), res.exact(200, [])),
-  formStep("Metadata", req.get("metadata"), res.partial(200, {})),
+  formStep(
+    "Metadata",
+    req.get("metadata"),
+    res.projected(200, true, metadataShape),
+  ),
   formStep("Beacon", req.post("beacon"), res(204)),
 ];
 
-const companyIds = [harbor.companyId];
-const refreshJobsErrors: Step[] = [
+const companyIds = [harborCompanyId];
+const unauthorized = res.err("Unauthorized", 401);
+
+const refreshJobsWithoutAuth = formStep(
+  "Missing admin credentials",
+  req.post("refresh/jobs", { asAdmin: false, body: { unknown } }),
+  unauthorized,
+);
+const missingAuth = { asAdmin: false, body: {} };
+const adminAuthorization = [
+  refreshJobsWithoutAuth,
   formStep(
-    "Auth Missing",
-    req.post("refresh/jobs", { asAdmin: false }),
-    res.err("Unauthorized", 401),
+    "Missing admin credentials",
+    req.post("refresh/companies", { asAdmin: false }),
+    unauthorized,
   ),
+  formStep(
+    "Missing admin credentials",
+    req.put("companies", missingAuth),
+    unauthorized,
+  ),
+  formStep(
+    "Missing admin credentials",
+    req.del("company", missingAuth),
+    unauthorized,
+  ),
+  formStep(
+    "Missing admin credentials",
+    req.post("company/jobs/sync", missingAuth),
+    unauthorized,
+  ),
+  formStep(
+    "Missing admin credentials",
+    req.del("company/job", missingAuth),
+    unauthorized,
+  ),
+  formStep(
+    "Invalid admin credentials",
+    req.post("company/jobs/sync", { asAdmin: "invalid", body: {} }),
+    unauthorized,
+  ),
+  formStep(
+    "Authenticated sync validates company key",
+    req.post("company/jobs/sync", { body: {} }),
+    res.err(UNDEFINED_ID),
+  ),
+];
+
+const refreshValidationErrors = [
   formStep(
     "Unknown Argument",
     req.post("refresh/jobs", { body: { ats, companyIds, unknown } }),
@@ -190,15 +165,10 @@ const companyErrors: Step[] = [
 ];
 
 const jobErrors: Step[] = [
-  formStep(
-    "Missing Query Error",
-    req.get("job/apply", { stopRedirect: true }),
-    res.err(UNDEFINED_ID),
-  ),
+  formStep("Missing Query Error", req.get("job/apply"), res.err(UNDEFINED_ID)),
   formStep(
     "Not Found Error",
     req.get("job/apply", {
-      stopRedirect: true,
       query: {
         id: unknown,
         companyId: unknown,
@@ -216,18 +186,53 @@ const jobErrors: Step[] = [
 ];
 
 const validations: Step[] = [
-  ...refreshJobsErrors,
+  ...adminAuthorization,
+  ...refreshValidationErrors,
   ...companyErrors,
   ...jobErrors,
 ];
 
+const searchData = searchJobs.seed.data;
+const syncData = syncCompanyJobs.seed.data;
+
 /** Checks that require no external ATS or LLM requests. */
 export const flowsLocal = {
   pings,
-  refreshJobsErrors,
+  adminAuthorization,
+  refreshJobsErrors: [refreshJobsWithoutAuth, ...refreshValidationErrors],
   companyErrors,
   jobErrors,
   validations,
-  searchAndApply: { steps: searchAndApply, seed },
-  smokeLocal: { steps: [...pings, ...validations, ...searchAndApply], seed },
+  searchJobs,
+  searchAndApply,
+  syncCompanyJobs,
+  ignoreJob,
+  emptyMetadata,
+  populatedMetadata,
+  removeCompany,
+  smokeLocal: {
+    steps: [
+      ...pings,
+      ...validations,
+      ...searchAndApply.steps,
+      ...syncCompanyJobs.steps,
+      ...ignoreJob.steps,
+    ],
+    seed: {
+      name: "search + syncCompanyJobs + ignoreJob",
+      data: {
+        removeIgnoreJobs: ignoreJob.seed.data.removeIgnoreJobs,
+        companies: [
+          ...searchData.companies,
+          ...syncData.companies,
+          ...ignoreJob.seed.data.companies,
+        ],
+        jobs: [
+          ...searchData.jobs,
+          ...syncData.jobs,
+          ...ignoreJob.seed.data.jobs,
+        ],
+      },
+    },
+  },
 } satisfies Record<string, FlowDefinition>;

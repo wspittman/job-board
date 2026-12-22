@@ -1,13 +1,15 @@
 import { Container } from "dry-utils-cosmosdb";
 import assert from "node:assert/strict";
 import { after, suite, test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { afterReset, mockFetch, setEnv } from "../setup.ts";
 
 setEnv({
+  ADMIN_TOKEN: "test-admin-token-1",
   DATABASE_MOCK_DATA_JSON: "{}",
   E2E_COMPANIES: "greenhouse:gh-1|ashby:ash-1",
 });
-const { e2e } = await import("../../src/e2e/commands.ts");
+const { e2e, runFlow } = await import("../../src/e2e/commands.ts");
 const { flowsExternal } = await import("../../src/e2e/flowsExternal.ts");
 const { flowsLocal } = await import("../../src/e2e/flowsLocal.ts");
 const { flows } = await import("../../src/e2e/flows.ts");
@@ -72,33 +74,122 @@ suite("e2e command", () => {
     );
   });
 
-  for (const flow of [
-    "searchAndApply",
-    "smokeLocal",
-    "pings",
-    "validations",
-    "jobs",
-  ]) {
+  const searchIds = [
+    "seed-northstar",
+    "seed-harbor",
+    "seed-platform-engineer",
+    "seed-data-engineer",
+    "seed-field-engineer",
+  ];
+  const syncIds = [
+    "seed-sync",
+    "seed-sync-control",
+    "sync-stage",
+    "sync-size",
+    "sync-current",
+    "sync-control",
+  ];
+  test("a removal-only seed deletes every requested marker", async (t) => {
+    const remove = t.mock.method(Container.prototype, "deleteItem");
+    const company = { ats: "greenhouse", id: "seed-ignore" } as const;
+    await runFlow("removals", {
+      steps: [],
+      seed: {
+        name: "removals",
+        data: {
+          removeIgnoreJobs: [
+            { company, jobId: "first" },
+            { company: { ...company, ats: "lever" }, jobId: "second" },
+          ],
+        },
+      },
+    });
+    const keys = [
+      ["first", "greenhouse+seed-ignore"],
+      ["second", "lever+seed-ignore"],
+    ];
+    assert.deepEqual(
+      remove.mock.calls.map((call) => call.arguments),
+      keys,
+    );
+  });
+  const ignoreIds = [
+    "seed-ignore",
+    "seed-ignore-control",
+    "ignore-target",
+    "ignore-sibling",
+    "ignore-control",
+  ];
+
+  test("removeCompany accepts both successful deletes", async () => {
+    const { removeCompany } = flowsLocal;
+    assert.equal(flows["removeCompany"], removeCompany);
+    const deletes = removeCompany.steps.filter(
+      (step) => step.req.method === "DELETE",
+    );
+    assert.deepEqual(
+      deletes.map((step) => step.req),
+      Array(2).fill(
+        req.del("company", { body: { ats: "greenhouse", id: "seed-remove" } }),
+      ),
+    );
+    mockFetch(async () => Response.json({}));
+    await runFlow("removeCompany", { steps: deletes });
+  });
+
+  test("ignoreJob accepts both deletes and rejects a search returning the ignored job", async () => {
+    const { steps } = flowsLocal.ignoreJob;
+    assert.deepEqual(flowsLocal.smokeLocal.steps.slice(-steps.length), steps);
+    const deletes = steps.filter((step) => step.req.method === "DELETE");
+    assert.deepEqual(
+      deletes.map((step) => step.req),
+      Array(2).fill(
+        req.del("company/job", {
+          body: {
+            ats: "greenhouse",
+            companyId: "seed-ignore",
+            jobId: "ignore-target",
+          },
+        }),
+      ),
+    );
+    mockFetch(async () => Response.json({}));
+    await runFlow("ignoreJob", { steps: deletes });
+    const search = steps[steps.indexOf(deletes[0]!) + 1]!;
+    mockFetch(async () =>
+      Response.json([{ companyId: "seed-ignore", id: "ignore-target" }]),
+    );
+    await assert.rejects(
+      runFlow("ignoreJob", { steps: [search] }),
+      /Wrong Response/,
+    );
+  });
+  for (const [flow, expected] of Object.entries({
+    searchJobs: searchIds,
+    searchAndApply: searchIds,
+    syncCompanyJobs: syncIds,
+    ignoreJob: ignoreIds,
+    smokeLocal: [...searchIds, ...syncIds, ...ignoreIds],
+    pings: [],
+    adminAuthorization: [],
+    validations: [],
+    jobs: [],
+  })) {
     test(flow + " prepares fixtures only when required", async (t) => {
+      const remove = t.mock.method(Container.prototype, "deleteItem");
       const writes = t.mock.method(Container.prototype, "upsertItem");
-      const expected = ["searchAndApply", "smokeLocal"].includes(flow)
-        ? [
-            "seed-northstar",
-            "seed-harbor",
-            "seed-platform-engineer",
-            "seed-data-engineer",
-            "seed-field-engineer",
-          ]
-        : [];
-      mockFetch(async () => {
-        assert.deepEqual(
-          writes.mock.calls.map(({ arguments: [item] }) => item.id),
-          expected,
-        );
-        return new Response(null, { status: 503 });
-      });
+      mockFetch(async () => new Response(null, { status: 503 }));
       await assert.rejects(e2e.run!([flow]), /Wrong Status/);
-      assert.equal(writes.mock.callCount(), expected.length);
+      assert.deepEqual(
+        remove.mock.calls.map((call) => call.arguments),
+        flow === "ignoreJob" || flow === "smokeLocal"
+          ? [["ignore-target", "greenhouse+seed-ignore"]]
+          : [],
+      );
+      assert.deepEqual(
+        writes.mock.calls.map(({ arguments: [item] }) => item.id).sort(),
+        expected.toSorted(),
+      );
     });
   }
 
@@ -138,14 +229,226 @@ suite("e2e command", () => {
     assert.equal(fetch.callCount(), 0);
   });
 
-  test("smokeLocal runs local checks once without prompts", () => {
-    const steps = flowsLocal.smokeLocal.steps;
-    assert.deepEqual(steps, [
+  test("sync rejects an incorrect update count", async () => {
+    const { steps } = flowsLocal.syncCompanyJobs;
+    const post = steps.find(({ req }) => req.method === "POST");
+    assert.ok(post);
+    mockFetch(async () => Response.json({ updatedJobs: 1, totalJobs: 3 }));
+    await assert.rejects(runFlow("syncCompanyJobs", { steps: [post] }), {
+      expected: { updatedJobs: 2, totalJobs: 3 },
+      actual: { updatedJobs: 1, totalJobs: 3 },
+    });
+  });
+
+  test("sync rejects the wrong job for a stage", async () => {
+    mockFetch(async () =>
+      Response.json([
+        { companyId: "seed-sync", id: "sync-size", companyStage: "seed" },
+      ]),
+    );
+    await assert.rejects(
+      e2e.run!(["syncCompanyJobs"]),
+      /Wrong Response.*seed-sync/,
+    );
+  });
+
+  test("sync accepts updated stage results and an idempotent second POST", async () => {
+    let posts = 0;
+    mockFetch(async (url, options) => {
+      if (options?.method === "POST") {
+        posts++;
+        return Response.json({
+          updatedJobs: posts === 1 ? 2 : 0,
+          totalJobs: 3,
+        });
+      }
+      const query = new URL(String(url)).searchParams;
+      const companyId = query.get("companyId");
+      const companyStage = query.get("companyStage");
+      const jobs = flowsLocal.syncCompanyJobs.seed.data.jobs
+        .filter((job) => job.companyId === companyId)
+        .map(({ id, companyStage: stage }) => ({
+          id,
+          companyId,
+          companyStage:
+            posts > 0 && companyId === "seed-sync" ? "public" : stage,
+        }));
+      return Response.json(
+        jobs.filter((job) => job.companyStage === companyStage),
+      );
+    });
+    await e2e.run!(["syncCompanyJobs"]);
+    assert.equal(posts, 2);
+  });
+
+  test("smokeLocal runs pings, search, apply and authorization once without prompts", () => {
+    const { steps } = flowsLocal.smokeLocal;
+    for (const { req } of [
       ...flowsLocal.pings,
-      ...flowsLocal.validations,
       ...flowsLocal.searchAndApply.steps,
-    ]);
+      ...flowsLocal.adminAuthorization,
+    ]) {
+      assert.equal(
+        steps.filter((step) => isDeepStrictEqual(step.req, req)).length,
+        1,
+      );
+    }
     assert.ok(steps.every((step) => !step.confirm));
+  });
+
+  test("emptyMetadata deletes only company and job metadata and requires an exact response", async (t) => {
+    const remove = t.mock.method(Container.prototype, "deleteItem");
+    mockFetch(async () => Response.json({ ...emptyMetadata, extra: true }));
+    await assert.rejects(
+      e2e.run!(["emptyMetadata"]),
+      /Wrong Response.*emptyMetadata/,
+    );
+    assert.deepEqual(flowsLocal.emptyMetadata.seed.data, {
+      resetMetadata: true,
+    });
+    assert.deepEqual(remove.mock.calls.map((call) => call.arguments).sort(), [
+      ["company", "company"],
+      ["job", "job"],
+    ]);
+  });
+
+  test("admin probes use malformed bodies and only authenticate the sync control", async () => {
+    const fetch = mockFetch(async (_, options) => {
+      const valid =
+        new Headers(options?.headers).get("authorization") ===
+        "Bearer test-admin-token-1";
+      const status = valid ? 400 : 401;
+      return Response.json(
+        {
+          status: "error",
+          statusCode: status,
+          message: valid
+            ? "id field is invalid: Invalid input: expected string, received undefined"
+            : "Unauthorized",
+        },
+        { status },
+      );
+    });
+    await e2e.run!(["adminAuthorization"]);
+    assert.deepEqual(
+      fetch.calls.map(({ arguments: [url, opts] }) => [
+        opts?.method,
+        new URL(String(url)).pathname.replace(/^.*?api\//, ""),
+        opts?.body ? JSON.parse(String(opts.body)) : undefined,
+        new Headers(opts?.headers).get("authorization") ?? undefined,
+      ]),
+      [
+        ["POST", "refresh/jobs", { unknown: "unknown_id" }, undefined],
+        ["POST", "refresh/companies", undefined, undefined],
+        ["PUT", "companies", {}, undefined],
+        ["DELETE", "company", {}, undefined],
+        ["POST", "company/jobs/sync", {}, undefined],
+        ["DELETE", "company/job", {}, undefined],
+        ["POST", "company/jobs/sync", {}, "Bearer e2e-invalid"],
+        ["POST", "company/jobs/sync", {}, "Bearer test-admin-token-1"],
+      ],
+    );
+  });
+
+  test("admin authorization rejects an incorrect 401 envelope", async () => {
+    mockFetch(async () =>
+      Response.json(
+        { status: "error", statusCode: 401, message: "Forbidden" },
+        { status: 401 },
+      ),
+    );
+    await assert.rejects(
+      e2e.run!(["adminAuthorization"]),
+      /Wrong Response.*adminAuthorization.*refresh\/jobs/,
+    );
+  });
+
+  const emptyMetadata = {
+    timestamp: 0,
+    companyCount: 0,
+    companyNames: [],
+    jobCount: 0,
+    recentJobCount: 0,
+    presenceCounts: {},
+    jobFamilyCounts: {},
+  };
+  const populatedMetadata = {
+    timestamp: 123000,
+    companyCount: 1,
+    companyNames: [["one", "One"]],
+    jobCount: 2,
+    recentJobCount: 1,
+    presenceCounts: { remote: 2 },
+    jobFamilyCounts: { design: 2 },
+  };
+  test("populatedMetadata ignores only the timestamp without reading back fixtures", async (t) => {
+    const reads = t.mock.method(Container.prototype, "getItem");
+    const writes = t.mock.method(Container.prototype, "upsertItem");
+    const response = {
+      timestamp: 123000,
+      companyCount: 2,
+      companyNames: [
+        ["north", "North Labs"],
+        ["south", "South Works"],
+      ],
+      jobCount: 5,
+      recentJobCount: 3,
+      presenceCounts: { remote: 4, onsite: 1 },
+      jobFamilyCounts: { engineering: 2, design: 3 },
+    };
+    mockFetch(async () => Response.json(response));
+    await e2e.run!(["populatedMetadata"]);
+    assert.equal(reads.mock.callCount(), 0);
+    assert.deepEqual(
+      writes.mock.calls.map(({ arguments: [item] }) => item.id),
+      ["company", "job"],
+    );
+    response.companyNames.push(["extra", "Unexpected"]);
+    await assert.rejects(
+      e2e.run!(["populatedMetadata"]),
+      /Wrong Response.*populatedMetadata/,
+    );
+  });
+  test("metadata shape accepts empty and populated records and rejects malformed fields", () => {
+    const check = flowsLocal.pings.find(
+      ({ req }) => req.path === "metadata",
+    )!.res;
+    assert.equal(check.mode, "projected");
+    for (const value of [emptyMetadata, populatedMetadata]) {
+      assert.deepEqual(check.project(value), check.value);
+    }
+    for (const value of [
+      {},
+      [],
+      { ...emptyMetadata, companyNames: [["one"]] },
+      { ...emptyMetadata, jobCount: "2" },
+      { ...emptyMetadata, presenceCounts: [] },
+      { ...emptyMetadata, jobFamilyCounts: { design: -1 } },
+    ]) {
+      assert.notDeepEqual(check.project(value), check.value);
+    }
+  });
+
+  test("public jobs and metadata requests omit authorization", async () => {
+    const responses = [
+      Response.json({ status: "success" }),
+      new Response("Not Found", { status: 404 }),
+      Response.json([]),
+      Response.json(emptyMetadata),
+      new Response(null, { status: 204 }),
+    ];
+    const fetch = mockFetch(async () => responses.shift()!);
+    await e2e.run!(["pings"]);
+    assert.deepEqual(
+      fetch.calls
+        .filter(({ arguments: [url] }) =>
+          /\/(jobs|metadata)$/.test(String(url)),
+        )
+        .map(({ arguments: [, opts] }) =>
+          new Headers(opts?.headers).has("authorization"),
+        ),
+      [false, false],
+    );
   });
 
   test("smokeExternal runs the live flows in order", () => {
@@ -224,7 +527,7 @@ suite("e2e command", () => {
   const data = {
     id: "seed-data-engineer",
     companyId: "seed-harbor",
-    title: "Data Engineer",
+    title: "Bjbquartz Data Engineer",
     isRemote: true,
   };
   const field = {
@@ -235,17 +538,74 @@ suite("e2e command", () => {
   };
   for (const jobs of [[field, data], [data, field, data], []]) {
     test(`searchAndApply rejects Harbor results [${jobs.map((job) => job.id)}]`, async () => {
-      const responses = [{ status: "success" }, [], jobs];
-      mockFetch(async () => Response.json(responses.shift()));
-      assert.ok(e2e.run);
-      await assert.rejects(e2e.run(["searchAndApply"]), {
+      const step = flowsLocal.searchAndApply.steps.find(({ req }) =>
+        isDeepStrictEqual(req.query, { companyId: "seed-harbor" }),
+      );
+      assert.ok(step);
+      mockFetch(async () => Response.json(jobs));
+      await assert.rejects(runFlow("searchAndApply", { steps: [step] }), {
         name: "AssertionError",
-        message: /^FAIL: Step 3 Wrong Response.*seed-harbor/,
+        message: /Wrong Response.*seed-harbor/,
         expected: [data, field],
         actual: jobs,
       });
     });
   }
+
+  const platform = {
+    id: "seed-platform-engineer",
+    companyId: "seed-northstar",
+    title: "Bjbquartz Platform Engineer",
+    isRemote: true,
+  };
+  const link = "/job/apply?id=seed-platform-engineer&companyId=seed-northstar";
+
+  test("salary search rejects chronological order", async () => {
+    const step = flowsLocal.searchJobs.steps.find(
+      ({ req }) => req.query?.["orderBy"] === "highest_salary",
+    );
+    assert.ok(step);
+    mockFetch(async () => Response.json([platform, data]));
+    await assert.rejects(runFlow("searchJobs", { steps: [step] }), {
+      expected: [data, platform],
+      actual: [platform, data],
+    });
+  });
+
+  test("Northstar requires the exact client link and preserves the referral", () => {
+    const steps = flowsLocal.searchAndApply.steps;
+    const point = steps.find(
+      ({ req }) =>
+        req.query?.["jobId"] === platform.id &&
+        req.query["companyId"] === platform.companyId,
+    )!;
+    assert.equal(point.res.mode, "projected");
+    assert.deepEqual(point.res.value, [{ ...platform, applyUrl: link }]);
+    assert.notDeepEqual(
+      point.res.project([{ ...platform, applyUrl: link + "x" }]),
+      point.res.value,
+    );
+    const apply = steps.find(({ req }) => req.query?.["id"] === platform.id)!;
+    assert.equal(
+      "/" + apply.req.path + "?" + new URLSearchParams(apply.req.query),
+      link,
+    );
+    assert.equal(apply.res.mode, "projected");
+    const destination =
+      "https://example.com/jobs/platform-engineer?utm_source=betterjobboard.net&utm_medium=apply";
+    assert.deepEqual(
+      apply.res.project(undefined, destination + "&ref=board"),
+      apply.res.value,
+    );
+    assert.notDeepEqual(
+      apply.res.project(undefined, destination + "&ref=wrong&ref=board"),
+      apply.res.value,
+    );
+    assert.notDeepEqual(
+      apply.res.project(undefined, destination),
+      apply.res.value,
+    );
+  });
 
   test("rejects when a step assertion fails", async () => {
     const fetch = mockFetch(

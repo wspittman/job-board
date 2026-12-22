@@ -47,6 +47,7 @@ Do NOT run `node --test` directly and your harness will likely require human int
 
 ## Conventions
 
+- Optimize local development for a very small team. Avoid over-engineering solutions, especially in the CLI package where the code is not deployed anywhere.
 - We believe strongly in YAGNI. A change should it do only what's needed, in a way that both humans and machines can understand now and maintain in the future.
 - While maintaining YAGNI, is is also important not to write code that makes future changes more difficult. This is a balance that requires thoughtful judgement.
 - Avoid adding new dependencies and warn when you do.

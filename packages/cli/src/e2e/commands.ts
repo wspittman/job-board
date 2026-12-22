@@ -17,7 +17,7 @@ export const e2e: Command = {
   ],
   run: async ([name]: string[]): Promise<void> => {
     const definition = name && flows[name];
-    if (!definition) {
+    if (!definition || !Object.hasOwn(flows, name)) {
       throw new CommandError("Invalid argument: FLOW");
     }
 
@@ -38,7 +38,10 @@ export const e2e: Command = {
 /**
  * Execute the named flow against the configured backend API.
  */
-async function runFlow(name: string, { steps, seed }: Flow): Promise<void> {
+export async function runFlow(
+  name: string,
+  { steps, seed }: Flow,
+): Promise<void> {
   if (seed) {
     try {
       await seedDatabase(seed.data);

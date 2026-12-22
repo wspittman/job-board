@@ -6,7 +6,7 @@ interface Options {
   signal?: AbortSignal;
   query?: Record<string, string>;
   body?: unknown;
-  asAdmin?: boolean;
+  asAdmin?: boolean | "invalid";
   env?: ENV;
   throwOnError?: boolean;
   stopRedirect?: boolean;
@@ -38,6 +38,7 @@ export async function apiCall(
     throwOnError = true,
   } = options;
   const [baseUrl, token] = getUrlAndToken(env);
+  const bearer = asAdmin === "invalid" ? "e2e-invalid" : token;
   const endpoint = new URL(`${baseUrl}${path}`);
   endpoint.search = new URLSearchParams(query ?? {}).toString();
 
@@ -49,7 +50,7 @@ export async function apiCall(
     redirect: options.stopRedirect ? "manual" : undefined,
     method,
     headers: {
-      ...(asAdmin ? { Authorization: `Bearer ${token}` } : {}),
+      ...(asAdmin ? { Authorization: `Bearer ${bearer}` } : {}),
       ...(body ? { "Content-Type": "application/json" } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,

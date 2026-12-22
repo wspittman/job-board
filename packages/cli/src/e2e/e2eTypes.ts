@@ -4,10 +4,9 @@ import type { HttpMethod } from "../types.ts";
 
 /** Optional request settings for the step builders. */
 export interface ReqOpts {
-  asAdmin?: boolean;
+  asAdmin?: boolean | "invalid";
   query?: Record<string, string>;
   body?: unknown;
-  stopRedirect?: boolean;
 }
 
 /** HTTP request sent for a step. */
@@ -41,7 +40,7 @@ export interface Step {
 /** Settings apply to the whole flow, including steps composed from other arrays. */
 export interface Flow {
   steps: Step[];
-  /** Upsert once before the first step. */
+  /** Prepare fixtures once before the first step. */
   seed?: { name: string; data: SeedData };
   requiredCompanies?: readonly ATS[];
 }

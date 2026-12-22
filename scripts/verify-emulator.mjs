@@ -1,26 +1,18 @@
-import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
 import { config } from "../packages/backend/src/config.ts";
-import { db } from "../packages/backend/src/db/db.ts";
-import { datasets } from "../packages/cli/src/db/datasets.ts";
+import { assertLocalEmulator } from "../packages/cli/src/portal/pDatabase.ts";
 
-const endpoint = new URL(config.DATABASE_URL);
+assertLocalEmulator();
 if (
   config.NODE_ENV !== "dev" ||
-  endpoint.protocol !== "https:" ||
-  !["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname) ||
   config.DATABASE_MOCK_DATA_JSON ||
   config.DATABASE_MOCK_DATA_PATH
 ) {
-  throw new Error(
-    "Verification requires dev mode and a loopback HTTPS Cosmos emulator without mocks.",
-  );
+  throw new Error("Verification requires a local Cosmos emulator in dev mode.");
 }
 
 async function freePort() {
@@ -34,7 +26,11 @@ async function freePort() {
 
 async function waitForBackend(server, url) {
   const deadline = Date.now() + 30000;
-  while (Date.now() < deadline && server.exitCode === null) {
+  while (
+    Date.now() < deadline &&
+    server.exitCode === null &&
+    server.signalCode === null
+  ) {
     const response = await fetch(url, {
       redirect: "error",
       signal: AbortSignal.timeout(1000),
@@ -45,79 +41,52 @@ async function waitForBackend(server, url) {
   throw new Error(`Temporary backend failed to start at ${url}`);
 }
 
-async function runCli(env, ...args) {
-  console.log("Running CLI", ...args);
-  try {
-    await promisify(execFile)(process.execPath, ["src/index.ts", ...args], {
-      cwd: new URL("../packages/cli/", import.meta.url),
-      env,
-      timeout: 90000,
-    });
-  } catch (error) {
-    console.error(error.stdout, error.stderr);
-    throw error;
-  }
+/** Run the CLI entry point with the temporary backend's URL and certificate. */
+async function runCli(env, flow) {
+  console.log(`Running npm run cli -- e2e ${flow}`);
+  const child = spawn(process.execPath, ["src/index.ts", "e2e", flow], {
+    cwd: new URL("../packages/cli/", import.meta.url),
+    env,
+    stdio: "inherit",
+    timeout: 90000,
+  });
+  const [code, signal] = await once(child, "exit");
+  if (code !== 0) throw new Error(`e2e ${flow} failed (${signal ?? code})`);
 }
 
-/** Change a company outside Harbor's search results so restoration is checked independently. */
-async function verify(env) {
-  const fixture = datasets
-    .get("search")(Date.now())
-    .companies.find((company) => company.id === "seed-northstar");
-  assert.ok(fixture, "The search dataset needs seed-northstar");
-  const unrelated = {
-    id: randomUUID(),
-    ats: "lever",
-    name: "Emulator verification",
+/** Stop each backend before changing the metadata it caches. */
+async function withBackend(...flows) {
+  const port = await freePort();
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    API_URL: `http://127.0.0.1:${port}/api/`,
+    DATABASE_LOCAL_CERT_PATH: config.DATABASE_LOCAL_CERT_PATH,
   };
-  await db.company.upsert(unrelated);
+  const server = spawn(process.execPath, ["src/app.ts"], {
+    cwd: new URL("../packages/backend/", import.meta.url),
+    env,
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  const stopped = once(server, "exit");
   try {
-    await runCli(env, "db", "seed", "search");
-    await runCli(env, "e2e", "searchAndApply");
-    await runCli(env, "e2e", "smokeLocal");
-    await db.company.upsert({ ...fixture, name: "Modified fixture" });
-    try {
-      await runCli(env, "e2e", "smokeLocal");
-      assert.equal(
-        (await db.company.get(unrelated))?.name,
-        unrelated.name,
-        "The unrelated company changed or disappeared",
-      );
-      assert.equal(
-        (await db.company.get(fixture))?.name,
-        fixture.name,
-        `smokeLocal did not restore ${fixture.id}`,
-      );
-    } finally {
-      await db.company.upsert(fixture);
-    }
+    await Promise.race([
+      waitForBackend(server, env.API_URL),
+      stopped.then(() => {
+        throw new Error("Backend exited before readiness");
+      }),
+    ]);
+    for (const flow of flows) await runCli(env, flow);
   } finally {
-    await db.company.remove(unrelated);
+    server.kill();
+    await stopped;
   }
 }
 
-console.log("Connecting to the local Cosmos DB emulator");
 config.DATABASE_LOCAL_CERT_PATH = resolve(
   "packages/backend",
   config.DATABASE_LOCAL_CERT_PATH,
 );
-await db.connect();
-const port = await freePort();
-const env = {
-  ...process.env,
-  PORT: String(port),
-  API_URL: `http://127.0.0.1:${port}/api/`,
-  DATABASE_LOCAL_CERT_PATH: config.DATABASE_LOCAL_CERT_PATH,
-};
-const server = spawn(process.execPath, ["src/app.ts"], {
-  cwd: new URL("../packages/backend/", import.meta.url),
-  env,
-  stdio: ["ignore", "ignore", "inherit"],
-});
-try {
-  await waitForBackend(server, env.API_URL);
-  await verify(env);
-  console.log("Emulator verification passed.");
-} finally {
-  server.kill();
-}
+await withBackend("emptyMetadata");
+await withBackend("populatedMetadata", "smokeLocal", "smokeLocal", "removeCompany");
+console.log("Emulator verification passed.");

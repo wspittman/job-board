@@ -9,6 +9,7 @@ import type {
 } from "../../../backend/src/models/extractionModels.ts";
 import type {
   Company,
+  CompanyKey,
   Job,
   Metadata,
 } from "../../../backend/src/models/models.ts";
@@ -32,5 +33,10 @@ export const llmActionTypes = Object.getOwnPropertyNames(
 export interface SeedData {
   companies?: Company[];
   jobs?: Job[];
+  /** Delete both global metadata documents before upserting fixtures. */
+  resetMetadata?: boolean;
   metadata?: Metadata[];
+  etags?: { company: CompanyKey; id: string; value: string }[];
+  /** Ignore markers that must be absent after seeding. */
+  removeIgnoreJobs?: { company: CompanyKey; jobId: string }[];
 }
