@@ -31,6 +31,22 @@ suite("IgnoreJobContainer", () => {
     });
   });
 
+  test("deletes ignored jobs only for the specified ATS and company", async () => {
+    const key = { id: "target", ats: "lever" } as const;
+    const otherCompany = { id: "other", ats: "lever" } as const;
+    const otherAts = { id: "target", ats: "greenhouse" } as const;
+    for (const company of [key, otherCompany, otherAts]) {
+      await ignoreJob.upsert("one", company, "Manual");
+    }
+
+    await ignoreJob.deleteAll(key);
+
+    assert.deepEqual(await ignoreJob.getIds(key), []);
+    assert.deepEqual(await ignoreJob.getIds(otherCompany), ["one"]);
+    assert.deepEqual(await ignoreJob.getIds(otherAts), ["one"]);
+    assert.deepEqual(await ignoreJob.deleteAll(key), []);
+  });
+
   test("saves and reads ignored jobs using the company key", async () => {
     const key = { id: "acme", ats: "greenhouse" } as const;
 

@@ -44,6 +44,7 @@ export async function removeCompany(key: CompanyKey) {
     db.company.remove(key),
     db.job.removeAll(companyId),
     db.eTag.deleteAll(key),
+    db.ignoreJob.deleteAll(key),
   ]);
 
   if (idRes.length) {

@@ -49,6 +49,17 @@ export class IgnoreJobContainer extends Container<IgnoreJob> {
     });
   }
 
+  /** Deletes all ignored jobs for a company. */
+  async deleteAll(key: CompanyKey) {
+    const pKey = this.#asPKey(key);
+    const ids = await this.getIdsByPartitionKey(pKey);
+    if (!ids.length) return [];
+
+    return await batch("DeleteAllIgnoreJob", ids, (id) =>
+      this.deleteItem(id, pKey),
+    );
+  }
+
   #asPKey({ ats, id }: CompanyKey) {
     return `${ats}+${id}`;
   }
