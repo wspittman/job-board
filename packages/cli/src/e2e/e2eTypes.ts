@@ -1,6 +1,6 @@
 import type { ATS } from "../portal/pConsts.ts";
 import type { SeedData } from "../portal/pTypes.ts";
-import type { HttpMethod } from "../types.ts";
+import type { Bag, HttpMethod } from "../types.ts";
 
 /** Optional request settings for the step builders. */
 export interface ReqOpts {
@@ -33,13 +33,18 @@ export interface Step {
   name: string;
   req: Req;
   res: Res;
-  /** Prompt for confirmation before continuing. */
+  /** Override request options using values stored during this run. */
+  retrieve?: (storage: Bag) => ReqOpts;
+  /** Merge values from the validated response body into this run's storage. */
+  store?: (value: unknown) => Bag;
+  /** Require an explicit yes before continuing. */
   confirm?: string;
 }
 
 /** Settings apply to the whole flow, including steps composed from other arrays. */
 export interface Flow {
   steps: Step[];
+  name?: string;
   /** Prepare fixtures once before the first step. */
   seed?: { name: string; data: SeedData };
   requiredCompanies?: readonly ATS[];

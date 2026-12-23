@@ -82,6 +82,8 @@ Use `npm run cli -- help` to see available datasets. You can run both DB command
 
 Runs a predefined flow of API calls against the local backend and asserts expected responses.
 Requires both the local CosmosDB emulator and the backend to be running.
+At every E2E confirmation prompt, type `y` to continue. Any other answer,
+including Enter alone, stops the flow with a nonzero exit code.
 
 Configure `E2E_COMPANIES` for flows that use live ATS companies.
 

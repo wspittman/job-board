@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { formStep, req, res } from "./step.ts";
 
 /** Build a disposable job with a predictable redirect. */
@@ -67,4 +68,17 @@ export function applyStep(job: {
       return redirectTarget(new URL(location));
     }),
   );
+}
+
+/** Validate a public job's identifiers and encoded relative apply link. */
+export function checkJob(job: unknown) {
+  assert.ok(job && typeof job === "object");
+  const { id, companyId, applyUrl } = job as Record<string, unknown>;
+  assert.ok(typeof id === "string" && id.trim());
+  assert.ok(typeof companyId === "string" && companyId.trim());
+  assert.equal(
+    applyUrl,
+    `/job/apply?id=${encodeURIComponent(id)}&companyId=${encodeURIComponent(companyId)}`,
+  );
+  return { id, companyId };
 }

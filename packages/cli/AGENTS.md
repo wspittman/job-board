@@ -5,6 +5,7 @@ General-purpose CLI for development and operational tasks.
 ## Prerequisites and configuration
 
 - Copy `.env.example` to `.env` inside `packages/cli/` and supply required values.
+- CLI startup requires a local `API_URL`. Every `runFlow` call checks the CLI's Cosmos emulator endpoint before fixture setup or HTTP requests.
 - Commands that invoke backend code directly (e.g. `ats`, `evals`) require backend environment variables (see `packages/backend/src/config.ts`).
 
 ## Running commands

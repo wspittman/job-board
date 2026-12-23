@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { createInterface } from "node:readline";
 import { config } from "../config.ts";
-import { seedDatabase } from "../portal/pDatabase.ts";
+import { assertLocalEmulator, seedDatabase } from "../portal/pDatabase.ts";
 import { logger } from "../portal/pLogger.ts";
-import { CommandError, type Command } from "../types.ts";
+import { CommandError, type Bag, type Command } from "../types.ts";
 import { apiCall } from "../utils/http.ts";
-import type { Flow, Step } from "./e2eTypes.ts";
-import { flows } from "./flows.ts";
+import type { Flow } from "./e2eTypes.ts";
+import { FLOW_NAMES, getFlow } from "./flows.ts";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -13,35 +14,32 @@ export const e2e: Command = {
   args: "<FLOW>",
   usage: [
     "Run the e2e tests against a running local server",
-    `FLOW: ${Object.keys(flows).join("|")}`,
+    `FLOW: ${FLOW_NAMES}`,
   ],
   run: async ([name]: string[]): Promise<void> => {
-    const definition = name && flows[name];
-    if (!definition || !Object.hasOwn(flows, name)) {
+    const flow = name && getFlow(name);
+    if (!flow) {
       throw new CommandError("Invalid argument: FLOW");
     }
 
-    const flow: Flow = Array.isArray(definition)
-      ? { steps: definition }
-      : definition;
     for (const ats of flow.requiredCompanies ?? []) {
       if (!config.E2E_COMPANIES[ats]?.length) {
-        throw new CommandError(
-          `E2E_COMPANIES needs IDs for ${ats}. Example: ashby:a|greenhouse:g|lever:l`,
-        );
+        throw new CommandError(`E2E_COMPANIES needs IDs for ${ats}.`);
       }
     }
-    await runFlow(name, flow);
+
+    await runFlow(flow);
   },
 };
 
 /**
  * Execute the named flow against the configured backend API.
  */
-export async function runFlow(
-  name: string,
-  { steps, seed }: Flow,
-): Promise<void> {
+export async function runFlow(flow: Flow): Promise<void> {
+  assertLocalEmulator();
+  const { name, steps, seed } = flow;
+  logger.info(`Running flow "${name}"`);
+
   if (seed) {
     try {
       await seedDatabase(seed.data);
@@ -53,11 +51,10 @@ export async function runFlow(
     }
   }
 
-  logger.info(`Running flow "${name}"`);
-
   try {
+    const storage: Bag = {};
     for (let i = 0; i < steps.length; i++) {
-      await runStep(name, i + 1, steps.length, steps[i]!);
+      await runStep(flow, i, storage);
     }
   } catch (err) {
     if (err instanceof assert.AssertionError) {
@@ -73,18 +70,23 @@ export async function runFlow(
   logger.info(`Flow "${name}" completed successfully.`);
 }
 
-async function runStep(
-  flow: string,
-  n: number,
-  total: number,
-  { name, req, res, confirm }: Step,
-): Promise<void> {
+async function runStep(flow: Flow, idx: number, storage: Bag): Promise<void> {
+  const step = flow.steps[idx];
+  if (!step) throw new Error("Bad flow.steps index");
+  const { name, req, res, retrieve, store, confirm } = step;
   const { method, path, ...opts } = req;
-  logger.info(`[${n}/${total}] ${method} ${path}: ${name}`);
+  const stepStr = `[${idx + 1}/${flow.steps.length}]`;
+  const context = `${flow.name} ${method} ${path || "/"} (${name})`;
+
+  logger.info(`${stepStr} ${context}`);
+
+  if (retrieve) {
+    Object.assign(opts, retrieve(storage));
+  }
 
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  const context = `${flow} ${method} ${path || "/"} (${name})`;
   let response;
+
   try {
     response = await apiCall(method, path, {
       ...opts,
@@ -97,7 +99,7 @@ async function runStep(
     const reason = signal.aborted
       ? `Request timed out after ${REQUEST_TIMEOUT_MS} ms`
       : "Request failed";
-    throw new Error(`FAIL: Step ${n} ${reason} in ${context}`, { cause });
+    throw new Error(`FAIL: Step ${stepStr} ${reason} in ${context}`, { cause });
   }
 
   const { status, value, stopRedirectUrl } = response;
@@ -118,25 +120,40 @@ async function runStep(
         assert.deepEqual(res.project(value, stopRedirectUrl), res.value);
         break;
     }
+    if (store) {
+      Object.assign(storage, store(value));
+    }
   } catch (error) {
     if (error instanceof assert.AssertionError) {
       const reason = status !== res.status ? "Wrong Status" : "Wrong Response";
-      const company = opts.query?.["companyId"];
-      error.message = `FAIL: Step ${n} ${reason} in ${context}${company ? " for " + company : ""}\n${error.message}`;
+      error.message = `FAIL: Step ${stepStr} ${reason} in ${context}\n${error.message}`;
     }
     throw error;
   }
 
   if (confirm) {
-    logger.info(`${confirm}, then press Enter to continue...`);
-    await new Promise<void>((resolve) => {
-      // When you attach a data listener to process.stdin, it switches the stream into "flowing" mode.
-      // To allow the script to exit, you need to explicitly pause() the stdin stream after receiving the data.
-      process.stdin.resume();
-      process.stdin.once("data", () => {
-        process.stdin.pause();
-        resolve();
+    await confirmEvidence(confirm);
+  }
+}
+
+/** Only an explicit yes confirms background work. EOF and cancellation fail closed. */
+async function confirmEvidence(msg: string) {
+  const input = process.stdin;
+  const incomplete = new Error(`Incomplete: missing confirmation. ${msg}`);
+  if (input.destroyed || input.readableEnded) throw incomplete;
+  logger.info(`Confirm (y/n): ${msg}`);
+  const reader = createInterface({ input, output: process.stdout });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      reader.once("close", () => reject(incomplete));
+      reader.once("SIGINT", () => reject(incomplete));
+      reader.once("error", () => reject(incomplete));
+      reader.once("line", (line) => {
+        if (line.trim().toLowerCase() === "y") resolve();
+        else reject(incomplete);
       });
     });
+  } finally {
+    reader.close();
   }
 }

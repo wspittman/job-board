@@ -1,5 +1,6 @@
 import { Container } from "dry-utils-cosmosdb";
 import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
 import { after, suite, test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { afterReset, mockFetch, setEnv } from "../setup.ts";
@@ -17,6 +18,180 @@ const { res, req, formStep } = await import("../../src/e2e/step.ts");
 after(afterReset);
 
 suite("e2e command", () => {
+  test("rejects an unknown flow name", async () => {
+    await assert.rejects(e2e.run!(["missing-flow"]), /Invalid argument: FLOW/);
+  });
+
+  test("storage merges successful results within one run and leaves requests unchanged", async () => {
+    const responses = ["first", "second", "done"];
+    const fetch = mockFetch(async () => Response.json(responses.shift()));
+    const read = formStep("Read", req.get("jobs"), res.ok(), {
+      retrieve: (storage) => ({
+        query: { value: String(storage["value"] ?? "empty") },
+      }),
+      store: (value) => ({ first: value, value }),
+    });
+    const flow = {
+      name: "storage",
+      steps: [
+        read,
+        formStep("Update", req.get("jobs"), res.ok(), {
+          store: (value) => ({ extra: true, value }),
+        }),
+        formStep("Send", req.post("jobs", { asAdmin: false }), res.ok(), {
+          retrieve: (storage) => ({ body: storage }),
+        }),
+      ],
+    };
+    await runFlow(flow);
+    responses.push("third", "fourth", "done");
+    await runFlow(flow);
+    for (const index of [0, 3]) {
+      const [input] = fetch.calls[index]!.arguments;
+      assert.equal(new URL(String(input)).search, "?value=empty");
+    }
+    assert.deepEqual(
+      [2, 5].map((i) => JSON.parse(String(fetch.calls[i]!.arguments[1]?.body))),
+      [
+        { first: "first", extra: true, value: "second" },
+        { first: "third", extra: true, value: "fourth" },
+      ],
+    );
+    assert.deepEqual(read.req, req.get("jobs"));
+  });
+
+  for (const status of [200, 503]) {
+    test("invalid response skips store for status " + status, async (t) => {
+      const store = t.mock.fn(() => ({}));
+      mockFetch(async () => Response.json([], { status }));
+      const step = formStep("Read", req.get("jobs"), res.exact(200, ["job"]), {
+        store,
+      });
+      await assert.rejects(
+        runFlow({ name: "storage", steps: [step] }),
+        status === 200 ? /Wrong Response/ : /Wrong Status/,
+      );
+      assert.equal(store.mock.callCount(), 0);
+    });
+  }
+
+  test("Enter alone stops an external flow before its next request", async (t) => {
+    const input = new PassThrough();
+    t.mock.getter(
+      process,
+      "stdin",
+      () => input as unknown as typeof process.stdin,
+    );
+    input.end("\n");
+    const fetch = mockFetch(
+      async () => new Response("Accepted", { status: 202 }),
+    );
+    await assert.rejects(
+      e2e.run!(["unknowns"]),
+      /Incomplete.*Companies not found/,
+    );
+    assert.equal(fetch.callCount(), 1);
+  });
+
+  test("jobs requires the Greenhouse board", () => {
+    assert.deepEqual(flowsExternal.jobs.requiredCompanies, ["greenhouse"]);
+  });
+
+  const job = {
+    id: "a&b",
+    companyId: "greenhouse+abc",
+    applyUrl: "/job/apply?id=a%26b&companyId=greenhouse%2Babc",
+  };
+
+  test("interpretAndSearch exposes both routes before execution", () => {
+    assert.deepEqual(
+      flowsExternal.interpretAndSearch.steps.map(({ req }) => [
+        req.method,
+        req.path,
+      ]),
+      [
+        ["POST", "interpret"],
+        ["GET", "jobs"],
+      ],
+    );
+  });
+
+  test("interpretAndSearch uses only this run's public filters", async () => {
+    const responses = [
+      { title: "C++ & web", isRemote: false, maxExperience: 0 },
+      [job],
+      { city: "Boston" },
+      [],
+    ];
+    const fetch = mockFetch(async () => Response.json(responses.shift()));
+    await e2e.run!(["interpretAndSearch"]);
+    await e2e.run!(["interpretAndSearch"]);
+    assert.deepEqual(
+      fetch.calls.map(({ arguments: [input, options] }) => {
+        const url = new URL(String(input));
+        assert.equal(new Headers(options?.headers).has("authorization"), false);
+        if (options?.method === "POST") {
+          assert.ok(JSON.parse(String(options.body)).query.trim());
+        }
+        return [
+          options?.method,
+          url.pathname.split("/").pop(),
+          Object.fromEntries(url.searchParams),
+        ];
+      }),
+      [
+        ["POST", "interpret", {}],
+        [
+          "GET",
+          "jobs",
+          { title: "C++ & web", isRemote: "false", maxExperience: "0" },
+        ],
+        ["POST", "interpret", {}],
+        ["GET", "jobs", { city: "Boston" }],
+      ],
+    );
+  });
+
+  for (const filters of [
+    null,
+    [],
+    {},
+    "remote",
+    { orderBy: "salary" },
+    { title: " ", isRemote: true },
+    { title: ["web"] },
+    { city: {} },
+    { isRemote: "false" },
+    { title: "web", unknown: true },
+  ]) {
+    test("reject interpretation " + JSON.stringify(filters), async () => {
+      const fetch = mockFetch(async () => Response.json(filters));
+      await assert.rejects(
+        e2e.run!(["interpretAndSearch"]),
+        /Step \[1\/2\] Wrong Response.*POST interpret/,
+      );
+      assert.equal(fetch.callCount(), 1);
+    });
+  }
+
+  for (const jobs of [
+    job,
+    [job, null],
+    [{ ...job, id: " " }],
+    [{ ...job, companyId: "" }],
+    [{ ...job, id: "other" }],
+    [{ ...job, applyUrl: "https://example.org" + job.applyUrl }],
+  ]) {
+    test("reject search result " + JSON.stringify(jobs), async () => {
+      const responses = [{ isRemote: true }, jobs];
+      mockFetch(async () => Response.json(responses.shift()));
+      await assert.rejects(
+        e2e.run!(["interpretAndSearch"]),
+        /Step \[2\/2\] Wrong Response.*GET jobs/,
+      );
+    });
+  }
+
   for (const stage of ["headers", "body"]) {
     test("stalled " + stage + " stops the flow", async (t) => {
       const deadline = new AbortController();
@@ -40,7 +215,7 @@ suite("e2e command", () => {
       });
       await assert.rejects(
         e2e.run!(["unknowns"]),
-        /Step 1.*timed out after 15000 ms.*unknowns POST refresh\/jobs/,
+        /Step \[1\/6\].*timed out after 15000 ms.*unknowns POST refresh\/jobs/,
       );
       assert.deepEqual(timeout.mock.calls[0]?.arguments, [15000]);
       assert.equal(fetch.callCount(), 1);
@@ -60,7 +235,7 @@ suite("e2e command", () => {
       throw failure;
     });
     await assert.rejects(e2e.run!(["pings"]), {
-      message: /Step 2.*Request failed.*pings GET unknown/,
+      message: /Step \[2\/5\].*Request failed.*pings GET unknown/,
       cause: failure,
     });
     assert.deepEqual(
@@ -92,7 +267,8 @@ suite("e2e command", () => {
   test("a removal-only seed deletes every requested marker", async (t) => {
     const remove = t.mock.method(Container.prototype, "deleteItem");
     const company = { ats: "greenhouse", id: "seed-ignore" } as const;
-    await runFlow("removals", {
+    await runFlow({
+      name: "removals",
       steps: [],
       seed: {
         name: "removals",
@@ -134,7 +310,7 @@ suite("e2e command", () => {
       ),
     );
     mockFetch(async () => Response.json({}));
-    await runFlow("removeCompany", { steps: deletes });
+    await runFlow({ name: "removeCompany", steps: deletes });
   });
 
   test("ignoreJob accepts both deletes and rejects a search returning the ignored job", async () => {
@@ -154,13 +330,13 @@ suite("e2e command", () => {
       ),
     );
     mockFetch(async () => Response.json({}));
-    await runFlow("ignoreJob", { steps: deletes });
+    await runFlow({ name: "ignoreJob", steps: deletes });
     const search = steps[steps.indexOf(deletes[0]!) + 1]!;
     mockFetch(async () =>
       Response.json([{ companyId: "seed-ignore", id: "ignore-target" }]),
     );
     await assert.rejects(
-      runFlow("ignoreJob", { steps: [search] }),
+      runFlow({ name: "ignoreJob", steps: [search] }),
       /Wrong Response/,
     );
   });
@@ -234,7 +410,7 @@ suite("e2e command", () => {
     const post = steps.find(({ req }) => req.method === "POST");
     assert.ok(post);
     mockFetch(async () => Response.json({ updatedJobs: 1, totalJobs: 3 }));
-    await assert.rejects(runFlow("syncCompanyJobs", { steps: [post] }), {
+    await assert.rejects(runFlow({ name: "syncCompanyJobs", steps: [post] }), {
       expected: { updatedJobs: 2, totalJobs: 3 },
       actual: { updatedJobs: 1, totalJobs: 3 },
     });
@@ -451,23 +627,47 @@ suite("e2e command", () => {
     );
   });
 
-  test("smokeExternal runs the live flows in order", () => {
-    assert.deepEqual(flowsExternal.smokeExternal.steps, [
-      ...flowsExternal.unknowns.steps,
-      ...flowsExternal.companies.steps,
-      ...flowsExternal.jobs.steps,
-    ]);
+  test("smokeExternal reuses all four external flows in order", () => {
+    const { smokeExternal, interpretAndSearch, unknowns, companies, jobs } =
+      flowsExternal;
+    assert.equal(flows["companyJobLifecycle"], undefined);
+    assert.deepEqual(smokeExternal, {
+      requiredCompanies: ["ashby", "greenhouse", "lever"],
+      steps: [
+        ...interpretAndSearch.steps,
+        ...unknowns.steps,
+        ...companies.steps,
+        ...jobs.steps,
+      ],
+    });
+    for (const step of smokeExternal.steps) {
+      assert.ok(!flowsLocal.smokeLocal.steps.includes(step));
+    }
   });
 
-  for (const flow of ["companies", "smokeExternal"]) {
+  for (const [flow, missing] of [
+    ["companies", "lever"],
+    ["smokeExternal", "ashby"],
+    ["smokeExternal", "greenhouse"],
+    ["smokeExternal", "lever"],
+  ] as const) {
     test(
-      flow + " rejects incomplete settings before any requests",
-      async () => {
+      flow + " rejects missing " + missing + " before any requests",
+      async (t) => {
+        const { config } = await import("../../src/config.ts");
+        const original = config.E2E_COMPANIES;
+        t.after(() => {
+          config.E2E_COMPANIES = original;
+        });
+        config.E2E_COMPANIES = { ...original, lever: ["lv-1"] };
+        delete config.E2E_COMPANIES[missing];
         const fetch = mockFetch(
           async () => new Response(null, { status: 503 }),
         );
-        assert.ok(e2e.run);
-        await assert.rejects(e2e.run([flow]), /E2E_COMPANIES.*lever/);
+        await assert.rejects(
+          e2e.run!([flow]),
+          new RegExp("E2E_COMPANIES.*" + missing),
+        );
         assert.equal(fetch.callCount(), 0);
       },
     );
@@ -483,7 +683,7 @@ suite("e2e command", () => {
     ];
     mockFetch(async () => responses.shift()!);
     await assert.rejects(e2e.run!(["pings"]), {
-      message: /Step 3.*pings.*GET jobs.*Empty query/,
+      message: /Step \[3\/5\].*pings.*GET jobs.*Empty query/,
       expected: [],
       actual: [1],
     });
@@ -503,7 +703,7 @@ suite("e2e command", () => {
     ].map((check) => formStep("Count", req.get("jobs"), check));
     mockFetch(async () => Response.json(actual));
     await assert.rejects(e2e.run!(["pings"]), {
-      message: /Step 3/,
+      message: /Step \[3\/3\]/,
       expected,
       actual,
     });
@@ -543,9 +743,9 @@ suite("e2e command", () => {
       );
       assert.ok(step);
       mockFetch(async () => Response.json(jobs));
-      await assert.rejects(runFlow("searchAndApply", { steps: [step] }), {
+      await assert.rejects(runFlow({ name: "searchAndApply", steps: [step] }), {
         name: "AssertionError",
-        message: /Wrong Response.*seed-harbor/,
+        message: /Wrong Response in searchAndApply GET jobs/,
         expected: [data, field],
         actual: jobs,
       });
@@ -566,7 +766,7 @@ suite("e2e command", () => {
     );
     assert.ok(step);
     mockFetch(async () => Response.json([platform, data]));
-    await assert.rejects(runFlow("searchJobs", { steps: [step] }), {
+    await assert.rejects(runFlow({ name: "searchJobs", steps: [step] }), {
       expected: [data, platform],
       actual: [platform, data],
     });
@@ -615,7 +815,7 @@ suite("e2e command", () => {
     assert.ok(e2e.run);
     await assert.rejects(e2e.run(["pings"]), {
       name: "AssertionError",
-      message: /^FAIL: Step 1 Wrong Status/,
+      message: /^FAIL: Step \[1\/5\] Wrong Status/,
       expected: 200,
       actual: 503,
     });

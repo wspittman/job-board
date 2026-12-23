@@ -1,23 +1,14 @@
 import { CosmosClient } from "@azure/cosmos";
 import fs from "node:fs";
 import { Agent } from "node:https";
-import { config } from "../../../backend/src/config.ts";
+import { assertLocalEmulator, config } from "../../../backend/src/config.ts";
 import { db } from "../../../backend/src/db/db.ts";
 import { logger } from "./pLogger.ts";
 import type { SeedData } from "./pTypes.ts";
 
 const databaseName = "jobboard";
 
-/** Reject non-local Cosmos endpoints before modifying emulator data. */
-export function assertLocalEmulator() {
-  const url = new URL(config.DATABASE_URL);
-  if (
-    url.protocol !== "https:" ||
-    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-  ) {
-    throw new Error("Expected a local Cosmos emulator endpoint.");
-  }
-}
+export { assertLocalEmulator };
 
 /** Deletes the local database if it exists. */
 export async function clearDatabase(): Promise<void> {

@@ -1,5 +1,7 @@
 import { atsTypes } from "../portal/pConsts.ts";
+import { jobs } from "./externalJobs.ts";
 import type { FlowDefinition, Step } from "./e2eTypes.ts";
+import { interpretAndSearch } from "./interpretAndSearch.ts";
 import {
   allAddAts,
   allDelAts,
@@ -17,7 +19,7 @@ const unknowns: Step[] = [
     "Unknown Company",
     req.post("refresh/jobs", { body: { ats, companyIds: [unknown] } }),
     res.accepted,
-    "Verify internal Not Found exception",
+    { confirm: "Log has Companies not found: unknown_id." },
   ),
   formStep(
     "Unknown Company",
@@ -33,7 +35,7 @@ const unknowns: Step[] = [
       },
     }),
     res.ok(),
-    "Verify internal Not Found exceptions",
+    { confirm: "Log has exception unknown_id/2/3: Not Found." },
   ),
   formStep(
     "Unknown Company",
@@ -56,6 +58,11 @@ const unknowns: Step[] = [
 
 const companies: Step[] = [
   ...allDelAts,
+  formStep(
+    "Check board is empty",
+    req.get("jobs", { query: { companyId: companyId ?? "" } }),
+    res.exact(200, []),
+  ),
   ...oneAddEachAts,
   // Re-add the same companies to test idempotency
   ...oneAddEachAts,
@@ -65,62 +72,18 @@ const companies: Step[] = [
     "Refresh All Companies",
     req.post("refresh/companies"),
     res.accepted,
-    "Verify Company Refreshes",
-  ),
-];
-
-const jobsBaseBody = { ats, companyIds: [companyId] };
-const jobsLongAgo = new Date(2026, 0, 1).getTime();
-const jobs: Step[] = [
-  formStep(
-    "Specific Company",
-    req.post("refresh/jobs", { body: jobsBaseBody }),
-    res.accepted,
-    `Verify jobs refreshed for ${ats}/${companyId}`,
-  ),
-  formStep(
-    "Specific Company",
-    req.post("refresh/jobs", { body: jobsBaseBody }),
-    res.accepted,
-    `Verify jobs refreshed for ${ats}/${companyId} again (no new jobs)`,
-  ),
-  formStep(
-    "Specific Company",
-    req.post("refresh/jobs", {
-      body: { ...jobsBaseBody, replaceJobsOlderThan: jobsLongAgo },
-    }),
-    res.accepted,
-    `Verify jobs refreshed for ${ats}/${companyId} (no new jobs)`,
-  ),
-  formStep(
-    "Specific Company",
-    req.post("refresh/jobs", {
-      body: { ...jobsBaseBody, replaceJobsOlderThan: "now" },
-    }),
-    res.accepted,
-    `Verify jobs refreshed for ${ats}/${companyId}`,
-  ),
-  formStep(
-    "Full ATS",
-    req.post("refresh/jobs", { body: { ats } }),
-    res.accepted,
-    `Verify jobs refreshed for ${ats}`,
-  ),
-  formStep(
-    "Full Site",
-    req.post("refresh/jobs"),
-    res.accepted,
-    `Verify jobs refreshed for full site`,
+    { confirm: "Log has RefreshCompanyInfo completion for all companies." },
   ),
 ];
 
 /** Flows that can trigger live ATS or LLM requests. */
 export const flowsExternal = {
+  interpretAndSearch,
   unknowns: { steps: unknowns, requiredCompanies: [ats] },
   companies: { steps: companies, requiredCompanies: atsTypes },
   jobs: { steps: jobs, requiredCompanies: [ats] },
   smokeExternal: {
-    steps: [...unknowns, ...companies, ...jobs],
+    steps: [...interpretAndSearch.steps, ...unknowns, ...companies, ...jobs],
     requiredCompanies: atsTypes,
   },
 } satisfies Record<string, FlowDefinition>;

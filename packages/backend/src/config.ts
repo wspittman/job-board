@@ -189,6 +189,18 @@ export const config: Config = {
   ENABLE_VERBOSE_BLOB_LOGGING: getFlag("ENABLE_VERBOSE_BLOB_LOGGING"),
 };
 
+/** Reject non-local Cosmos endpoints for operations that require the emulator. */
+export function assertLocalEmulator() {
+  const url = URL.parse(config.DATABASE_URL) ?? undefined;
+  if (
+    !url ||
+    url.protocol !== "https:" ||
+    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  ) {
+    throw new Error("Expected a local Cosmos emulator endpoint.");
+  }
+}
+
 /**
  * Gets the common LLM options for jsonCompletion.
  * @param opName - Operation name.

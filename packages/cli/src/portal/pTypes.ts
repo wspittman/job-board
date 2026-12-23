@@ -14,6 +14,7 @@ import type {
   Metadata,
 } from "../../../backend/src/models/models.ts";
 import type { Context } from "../../../backend/src/types/types.ts";
+export type { Filters } from "../../../backend/src/models/clientModels.ts";
 
 export type {
   ExtractionBenefitHighlights as BenefitHighlights,

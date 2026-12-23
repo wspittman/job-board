@@ -1,4 +1,4 @@
-import type { FlowDefinition, Step } from "./e2eTypes.ts";
+import type { Flow, FlowDefinition, Step } from "./e2eTypes.ts";
 import { flowsExternal } from "./flowsExternal.ts";
 import { flowsLocal } from "./flowsLocal.ts";
 import { formStep, req, res } from "./step.ts";
@@ -52,3 +52,12 @@ export const flows: Record<string, FlowDefinition> = {
   ...flowsExternal,
   manual,
 };
+
+export const FLOW_NAMES = Object.keys(flows).join("|");
+
+/** Resolve a registered flow without mutating its shared definition. */
+export function getFlow(name: string): Flow | undefined {
+  const def = flows[name];
+  if (!def) return undefined;
+  return Array.isArray(def) ? { name, steps: def } : { name, ...def };
+}

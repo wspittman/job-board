@@ -68,3 +68,16 @@ export const config: Config = {
 
   E2E_COMPANIES: toCompanies(getEnv("E2E_COMPANIES")),
 };
+
+function assertLocalApi() {
+  const url = URL.parse(config.API_URL) ?? undefined;
+  if (
+    !url ||
+    !["http:", "https:"].includes(url.protocol) ||
+    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  ) {
+    throw new Error("API_URL must point to a local HTTP or HTTPS endpoint.");
+  }
+}
+
+assertLocalApi();

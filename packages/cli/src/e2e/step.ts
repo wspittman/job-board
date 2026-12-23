@@ -67,8 +67,8 @@ export const formStep = (
   name: string,
   req: Req,
   res: Res,
-  confirm?: string,
-): Step => ({ name, req, res, confirm });
+  opts?: Partial<Step>,
+): Step => ({ name, req, res, ...opts });
 
 export const oneAddEachAts = atsTypes.map((ats) =>
   formStep(
@@ -85,7 +85,9 @@ export const allAddAts = atsTypes.map((ats) =>
       body: { ats, ids: getIds(ats) },
     }),
     res.ok(),
-    `Verify ${ats} companies added`,
+    {
+      confirm: `Log has RefreshCompanyInfo completion for all ${ats} companies.`,
+    },
   ),
 );
 

@@ -143,11 +143,12 @@ suite("e2e step", () => {
       name: "list jobs",
       req: { method: "GET", path: "jobs", asAdmin: false },
       res: { status: 200, mode: "status" },
-      confirm: undefined,
     });
 
     assert.deepEqual(
-      formStep("sync jobs", req.post("jobs/sync"), res.accepted, "Verify sync"),
+      formStep("sync jobs", req.post("jobs/sync"), res.accepted, {
+        confirm: "Verify sync",
+      }),
       {
         name: "sync jobs",
         req: { method: "POST", path: "jobs/sync", asAdmin: true },
@@ -175,7 +176,6 @@ suite("e2e step", () => {
         body: { ats: "ashby", id: "ash-1" },
       },
       res: { status: 200, mode: "status" },
-      confirm: undefined,
     });
 
     assert.deepEqual(oneAddEachAts[1], {
@@ -187,7 +187,6 @@ suite("e2e step", () => {
         body: { ats: "greenhouse", id: "gh-1" },
       },
       res: { status: 200, mode: "status" },
-      confirm: undefined,
     });
 
     assert.deepEqual(oneAddEachAts[2], {
@@ -199,7 +198,6 @@ suite("e2e step", () => {
         body: { ats: "lever", id: "lv-1" },
       },
       res: { status: 200, mode: "status" },
-      confirm: undefined,
     });
   });
 
@@ -215,7 +213,7 @@ suite("e2e step", () => {
         body: { ats: "ashby", ids: ["ash-1"] },
       },
       res: { status: 200, mode: "status" },
-      confirm: "Verify ashby companies added",
+      confirm: "Log has RefreshCompanyInfo completion for all ashby companies.",
     });
 
     assert.deepEqual(allAddAts[1], {
@@ -227,7 +225,8 @@ suite("e2e step", () => {
         body: { ats: "greenhouse", ids: ["gh-1", "gh-2"] },
       },
       res: { status: 200, mode: "status" },
-      confirm: "Verify greenhouse companies added",
+      confirm:
+        "Log has RefreshCompanyInfo completion for all greenhouse companies.",
     });
 
     assert.deepEqual(allAddAts[2], {
@@ -239,7 +238,7 @@ suite("e2e step", () => {
         body: { ats: "lever", ids: ["lv-1"] },
       },
       res: { status: 200, mode: "status" },
-      confirm: "Verify lever companies added",
+      confirm: "Log has RefreshCompanyInfo completion for all lever companies.",
     });
   });
 
@@ -256,7 +255,6 @@ suite("e2e step", () => {
         body: { ats: "ashby", id: "ash-1" },
       },
       res: { status: 200, mode: "status" },
-      confirm: undefined,
     });
 
     assert.deepEqual(allDelAts[1], {
@@ -268,7 +266,6 @@ suite("e2e step", () => {
         body: { ats: "greenhouse", id: "gh-1" },
       },
       res: { status: 200, mode: "status" },
-      confirm: undefined,
     });
 
     assert.deepEqual(allDelAts[2], {
@@ -280,7 +277,6 @@ suite("e2e step", () => {
         body: { ats: "greenhouse", id: "gh-2" },
       },
       res: { status: 200, mode: "status" },
-      confirm: undefined,
     });
   });
 
