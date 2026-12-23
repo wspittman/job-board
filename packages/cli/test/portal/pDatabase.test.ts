@@ -2,7 +2,7 @@ import { Database, Databases } from "@azure/cosmos";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { suite, test } from "node:test";
-import { clearDatabase, seedDatabase } from "../../src/portal/pDatabase.ts";
+import { clearDatabase, db, seedDatabase } from "../../src/portal/pDatabase.ts";
 import type { SeedData } from "../../src/portal/pTypes.ts";
 
 suite("database portal", () => {
@@ -67,42 +67,16 @@ suite("database portal", () => {
       const seedData: SeedData = { companies: [company], jobs: [job] };
       if (withMetadata) seedData.metadata = [metadata];
 
-      const upsert =
-        context.mock.fn<(container: string, item: unknown) => void>();
-      const provision = context.mock.method(
-        Databases.prototype,
-        "createIfNotExists",
-        async () => ({
-          database: {
-            containers: {
-              createIfNotExists: async ({ id }: { id: string }) => ({
-                container: {
-                  items: {
-                    upsert: async (item: unknown) => {
-                      upsert(id, item);
-                      return { resource: item, headers: {} };
-                    },
-                  },
-                },
-              }),
-            },
-          },
-        }),
-      );
+      const connect = db.connect.bind(db);
+      context.mock.method(db, "connect", () => connect({}));
 
       await seedDatabase(seedData);
 
+      assert.deepEqual(await db.company.query("SELECT * FROM c"), [company]);
+      assert.deepEqual(await db.job.query("SELECT * FROM c"), [job]);
       assert.deepEqual(
-        provision.mock.calls.map(({ arguments: args }) => args),
-        [[{ id: "jobboard" }]],
-      );
-      assert.deepEqual(
-        upsert.mock.calls.map(({ arguments: args }) => args),
-        [
-          ["company", company],
-          ["job", job],
-          ...(withMetadata ? [["metadata", metadata]] : []),
-        ],
+        await db.metadata.query("SELECT * FROM c"),
+        withMetadata ? [metadata] : [],
       );
     });
   });

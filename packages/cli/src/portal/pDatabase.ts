@@ -8,7 +8,7 @@ import type { SeedData } from "./pTypes.ts";
 
 const databaseName = "jobboard";
 
-export { assertLocalEmulator };
+export { assertLocalEmulator, db };
 
 /** Deletes the local database if it exists. */
 export async function clearDatabase(): Promise<void> {
